@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The Clean Up Bags button in WoW Forever moves every item, including those a player keeps in a fixed place, such as a Hearthstone. The sort takes no arguments [[1]](#citations), and only whole bags can be excluded from it [[2]](#citations). Ziplock is an addon that locks an item to an exact slot, returns it there when it moves, and arranges the rest of the sorted items around it.
+The Clean Up Bags button in WoW Forever moves every item, including those a player keeps in a fixed place, such as a Hearthstone. The sort takes no arguments [[1]](#citations), and only whole bags can be excluded from it [[2]](#citations). Ziplock is an addon that locks an item to an exact slot, returns it there when it moves, and sorts the other items around it.
 
 ## Definitions
 
@@ -16,10 +16,10 @@ The Clean Up Bags button in WoW Forever moves every item, including those a play
 
 - **R1**: Middle clicking an item in a carried bag opens a menu that locks the item to any slot of any bag that accepts it.
 - **R2**: The menu removes locks. Locks are saved per character.
-- **R3**: After a sort, every locked item is in its slot, and the other items keep the order the game gave them.
+- **R3**: A sort never moves an item that is in its locked slot. It puts the other items in an order close to the game's.
 - **R4**: A stray item returns to its slot without player action. While the item isn't in the bags, the slot accepts any item.
 - **R5**: Items never move in combat, while the player is dead, or while the cursor is in use.
-- **R6**: The game's own bag windows, clicks, and sort keep working. Without locks, a sort gives the same result as without Ziplock.
+- **R6**: The game's own bag windows and clicks keep working. Without locks, the game's own sort runs.
 - **R7**: At rest, Ziplock runs no code per frame, and a bag change allocates no memory.
 - **R8**: No frame spends more than 1 ms in Ziplock.
 
@@ -32,19 +32,20 @@ The Clean Up Bags button in WoW Forever moves every item, including those a play
 ## Out of Scope
 
 - The bank and the keyring.
-- Replacing the game's bag windows or its sort order.
+- Replacing the game's bag windows, or adding sort options.
 - Other versions of World of Warcraft.
 
 ## Design
 
 ### Overview
 
-Ziplock runs after the game's bag code and never replaces it. The game first sorts as usual, which moves the locked items too. Once the bags have been quiet for 0.3 s, Ziplock takes a snapshot, computes the item each slot should hold, and swaps items until the bags match.
+Ziplock adds to the game's bag code, and replaces one part of it: the action of the Clean Up Bags button. The game's sort can't leave a slot alone. When at least one slot is locked, the button starts Ziplock's own sort instead, which takes a snapshot, computes the item each slot should hold, and swaps items until the bags match. Without locks, the button does what it always did.
 
 ```mermaid
 flowchart LR
     subgraph Game
         Windows[Bag windows]
+        Button[Clean Up Bags button]
         Sort[C_Container.SortBags]
         Items[Item functions]
         Events[Bag and combat events]
@@ -59,6 +60,8 @@ flowchart LR
         Plan --> Locks
     end
     Windows -->|UpdateItems hook| Buttons
+    Button -->|click| Entry
+    Entry -->|without locks| Sort
     Sort -->|hook| Entry
     Events --> Entry
     Bags --> Items
@@ -73,7 +76,7 @@ The frontend adds a padlock and a menu to the game's bag windows.
 
 A 14 px padlock is drawn in the bottom left corner of a locked slot, away from the stack count. Its texture is created the first time a button shows a locked slot.
 
-![Mockup of a sort in three steps, with a stack of potions locked to slot 11](images/sort.png)
+![Mockup of a sort, with a stack of potions locked to slot 11 that stays in place](images/sort.png)
 
 #### Menu
 
@@ -91,13 +94,26 @@ The backend is seven Lua modules that share the addon's private table. Only `bag
 
 `plan` holds pure functions over a list of slots.
 
-| Function                                          | Returns                                                                |
-| ------------------------------------------------- | ---------------------------------------------------------------------- |
-| `build_target(slots, saved, can_hold, is_sorted)` | The item each slot should hold                                         |
-| `list_moves(slots, target, can_hold)`             | Swaps that share no slot, and the number of slots that are still wrong |
-| `find_lock(slots, saved, position)`               | The locked slot that a stack belongs in                                |
+| Function                                   | Returns                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| `build_sorted_target(slots, saved, bags)`  | The item each slot should hold after a sort                            |
+| `build_target(slots, saved, can_hold)`     | The item each slot should hold when only stray items move              |
+| `list_merges(slots, saved, get_max_count)` | Moves that combine stacks, and the number of stacks with room left     |
+| `list_moves(slots, target, can_hold)`      | Swaps that share no slot, and the number of slots that are still wrong |
+| `find_lock(slots, saved, position)`        | The locked slot that a stack belongs in                                |
 
-After a sort, `build_target` removes the locked stacks from the game's order and closes the gap around the locked slots. Bags that the game sorts separately, such as the reagent bag and bags with an assigned item type, are planned separately. For a stray item, it swaps the two items involved and leaves the rest alone.
+`build_sorted_target` sets the locked slots aside, sorts the remaining items, and fills the open slots in this order:
+
+1. Bags meant for certain items, such as the reagent bag and bags with an assigned item type, get those items first.
+2. All other items go in the general bags, and then wherever there is room.
+
+`build_target` swaps a stray item with the item in its slot and leaves the rest alone.
+
+#### Sort Order
+
+The game doesn't document its order. Players report that the Hearthstone comes first and junk last [[5]](#citations). Between those, Ziplock sorts by class, subclass, equipment slot, quality, item level, item ID, and stack size. The order of the classes is one list in `bags`, so it is easy to adjust.
+
+The game's `GetSortBagsRightToLeft` setting [[6]](#citations) decides which bag fills up first. "Right" is the backpack, the rightmost button on the bag bar. The setting is off by default, which starts at the last bag. Slots within a bag always fill up from the top left [[7]](#citations).
 
 #### Mover
 
@@ -106,25 +122,32 @@ After a sort, `build_target` removes the locked stacks from the game's order and
 ```mermaid
 stateDiagram-v2
     [*] --> idle
-    idle --> sort: SortBags, with at least one lock
+    idle --> stacks: sort, with at least one lock
     idle --> locks: bag or lock change with a stray item
-    locks --> sort: SortBags
+    locks --> stacks: sort
+    stacks --> sort: no stacks left to combine
     sort --> locks: finished with a stray item left
     sort --> idle: finished
     locks --> idle: finished
 ```
 
-Each step takes a snapshot, makes one round of swaps, and waits until the bags have been quiet for 0.1 s. Work finishes when no swaps are left, or when a round doesn't lower the number of wrong slots. The second rule ends the work if the game refuses a move. Combat pauses the mover until it is over.
+A sort first combines stacks, and then moves items to their places. A locked stack stays in its slot and is filled up first. Each step takes a snapshot, makes one round of swaps, and waits until the bags have been quiet for 0.1 s. A part is finished when no swaps are left, or when a round changed nothing. The second rule ends the work if the game refuses a move. Combat pauses the mover until it is over.
+
+The gamepad menu and other addons can start the game's sort without the button. Ziplock then sorts again once the game is done. This is the only case in which a locked item leaves its slot during a sort.
 
 #### Bags
 
-| Function                | Contract                                                                               |
-| ----------------------- | -------------------------------------------------------------------------------------- |
-| `read()`                | Takes a snapshot                                                                       |
-| `has_stray_item(saved)` | Compares item IDs in place, without allocating. This is the only work at rest          |
-| `can_hold(bag, item)`   | Applies the limits of the reagent bag and of specialized bags                          |
-| `is_blocked()`          | Returns true in every situation R5 lists                                               |
-| `move(from, to)`        | Swaps two slots with `PickupContainerItem`, then clears the cursor if the game refused |
+| Function                  | Contract                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `read()`                  | Takes a snapshot                                                                       |
+| `has_stray_item(saved)`   | Compares item IDs in place, without allocating. This is the only work at rest          |
+| `can_hold(bag, item)`     | Applies the limits of the reagent bag and of specialized bags                          |
+| `is_preferred(bag, item)` | Returns true when the bag is meant for items like this one                             |
+| `get_sort_key(item)`      | Returns text that sorts like the item should                                           |
+| `get_max_count(item)`     | Returns the size of a full stack                                                       |
+| `is_backpack_first()`     | Returns the direction of the sort                                                      |
+| `is_blocked()`            | Returns true in every situation R5 lists                                               |
+| `move(from, to)`          | Swaps two slots with `PickupContainerItem`, then clears the cursor if the game refused |
 
 #### Data Model
 
@@ -139,44 +162,44 @@ ZiplockLocks = {
 A snapshot is a list of slots, and is dropped after each step:
 
 ```lua
-{ bag = 0, slot = 16, group = "0", is_fixed = false, is_busy = false, item = { id = 6948, link = "...", count = 1 } }
+{ bag = 0, slot = 16, group = "general", is_fixed = false, is_busy = false, item = { id = 6948, link = "...", count = 1 } }
 ```
 
-`group` names the bags that the game sorts together. `is_fixed` marks bags the player excluded from sorting, and `is_busy` marks items the game is still moving.
+`group` names the bags that are sorted together. `is_fixed` marks bags the player excluded from sorting, and `is_busy` marks items the game is still moving.
 
 ### Alternatives Considered
 
 - **Replace the bag windows**: gives full control over clicks and layout, but breaks R6 and must follow every change Blizzard makes to its windows.
-- **Write a new sort**: moves each item once instead of twice, but has to copy the game's sort order, which is undocumented.
-- **Swap only the locked items back after a sort**: needs fewer moves, but leaves the displaced items out of order and breaks R3.
+- **Let the game sort, and then move the locked items back**: keeps the game's exact order, and was the first version of Ziplock. In the game, players see their locked items leave and return on every sort, which breaks R3. It also moves most items twice.
+- **Replace `C_Container.SortBags`**: also covers the gamepad menu, but the game's menu code would read the new function and carry its taint into other menus.
 - **Exclude a locked item's bag from sorting**: uses a setting the game already has, but stops the whole bag from being sorted.
 
 ## Security
 
-Addons run without file or operating system libraries [[5]](#citations), and Ziplock reads no data from other players. Two risks remain:
+Addons run without file or operating system libraries [[8]](#citations), and Ziplock reads no data from other players. Two risks remain:
 
-- **Taint** could block the player from using items. Ziplock only uses the hooks the game provides for addons, `hooksecurefunc` and `HookScript`, and writes nothing to the game's tables. It avoids `ContainerFrameUtil_EnumerateContainerFrames`, which caches its result on the first call [[6]](#citations) and would carry the taint into the game's code.
+- **Taint** could block the player from using items. Ziplock uses the hooks the game provides for addons, `hooksecurefunc` and `HookScript`, and writes nothing to the game's tables. The one script it replaces belongs to the Clean Up Bags button, which starts nothing but the sort [[9]](#citations). It avoids `ContainerFrameUtil_EnumerateContainerFrames`, which caches its result on the first call [[10]](#citations) and would carry the taint into the game's code.
 - **Item loss**: Ziplock never calls a function that uses, sells, or deletes an item. It only swaps slots.
 
 Development dependencies and GitHub Actions are pinned. The CI token is read-only, except in the job that publishes the coverage badge.
 
 ## Testing
 
-Unit tests cover `locks`, `plan`, and `mover`, including random bags checked against R3. Integration tests load the whole addon into the stand-in client, which simulates latency, sorting, refused moves, combat, and menus. Together they run 95% of the lines in `src`. Taint and the real sort order need a manual check, described in [Open Questions](#open-questions).
+Unit tests cover `locks`, `plan`, and `mover`, including random bags checked against R3. Integration tests load the whole addon into the stand-in client, which simulates latency, sorting, refused moves, combat, and menus. Together they run 96% of the lines in `src`. Taint and the real sort order need a manual check, described in [Open Questions](#open-questions).
 
 | Requirement | Verified by                                                                                               |
 | ----------- | --------------------------------------------------------------------------------------------------------- |
 | R1, R2      | Integration: pick a slot in the menu, move a lock, unlock, reagent bag only offered for reagents          |
-| R3          | Unit: random bags, several locks, full bags, excluded bags. Integration: sort around locked slots         |
+| R3          | Unit: random bags, several locks, full bags, excluded bags. Integration: locked items are never picked up |
 | R4          | Integration: move a locked item away, use a slot whose item is missing                                    |
 | R5          | Integration: combat before and during a move, item on the cursor, and each player state that blocks moves |
-| R6          | Integration: sort without locks, other mouse buttons. Manual: use items after a sort                      |
+| R6          | Integration: the game sorts without locks, other mouse buttons. Manual: use items after a sort            |
 | R7          | Integration: memory use across bag changes, frame hidden at rest                                          |
 | R8          | Benchmark in the [appendix](#measurements), run by hand. Manual: the client's profiler                    |
 
 ## Metrics and Alarming
 
-Ziplock sends no telemetry. The client measures each addon itself [[7]](#citations), and the values are read in game with `C_AddOnProfiler.GetAddOnMetric`.
+Ziplock sends no telemetry. The client measures each addon itself [[11]](#citations), and the values are read in game with `C_AddOnProfiler.GetAddOnMetric`.
 
 | Success metric                    | Target    |
 | --------------------------------- | --------- |
@@ -190,24 +213,24 @@ Ziplock sends no telemetry. The client measures each addon itself [[7]](#citatio
 
 ## Open Questions
 
-- Does Ziplock work in the real client? It has only run in the stand-in client. Before the first release, check the menu, padlocks, a sort with locks, and using items afterwards, with both separate and combined bags.
-- Which bag does the game's sort fill first? This is undocumented, and players report different directions on different characters [[8]](#citations). Ziplock picks the direction that leaves fewer separate runs of empty slots, and assumes the backpack is first if the bags are full.
+- Does the sort work in the real client? A first test there led to the current sort, which has only run in the stand-in client. Before the first release, check it with separate and combined bags, and use items afterwards.
+- How close is the order to the game's? Compare the bags after a sort without locks and one with a lock, and adjust the list of classes in `bags`.
 - Which stack should a lock use when there are several? Ziplock keeps the one already in the slot, and otherwise takes the first it finds. The fullest stack is an alternative.
 
 ## Appendix
 
 ### Measurements
 
-Measured on 2026-12-23 with Lua 5.1 on Linux and the stand-in client, with 150 ms of simulated latency. The bags have 80 slots and 62 items, and 2 slots are locked.
+Measured on 2026-12-23 with Lua 5.1 on Linux and the stand-in client, with 150 ms of simulated latency. The bags have 80 slots and 62 items in random order, and 2 slots are locked.
 
 | Measurement                                              | Result          |
 | -------------------------------------------------------- | --------------- |
-| Time to finish a sort, including the game's own          | 2.62 s          |
-| Snapshots per sort                                       | 9               |
-| Slowest frame                                            | 0.28 to 0.53 ms |
-| Memory allocated per sort, including the stand-in client | 640 KB          |
-| Bag change at rest                                       | 0.9 to 2 µs     |
-| Bag change while a locked item isn't in the bags         | 7 to 16 µs      |
+| Time to finish a sort                                    | 1.10 s          |
+| Snapshots per sort                                       | 6               |
+| Slowest frame                                            | 0.49 to 0.58 ms |
+| Memory allocated per sort, including the stand-in client | 461 KB          |
+| Bag change at rest                                       | 0.9 to 1.5 µs   |
+| Bag change while a locked item isn't in the bags         | 7 to 12 µs      |
 
 ### Citations
 
@@ -217,7 +240,10 @@ Source links point to a mirror of the interface code Blizzard ships with build 1
 2. [`DisableAutoSort` in Blizzard's API documentation](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_APIDocumentationGenerated/BagConstantsDocumentation.lua#L50)
 3. [Secure Execution and Tainting, Warcraft Wiki](https://warcraft.wiki.gg/wiki/Secure_Execution_and_Tainting)
 4. [`ContainerFrameItemButton_OnClick` in Blizzard's bag window code](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/ContainerFrame.lua#L1503)
-5. [Lua functions, Warcraft Wiki](https://warcraft.wiki.gg/wiki/Lua_functions)
-6. [`ContainerFrameUtil_EnumerateContainerFrames` in Blizzard's bag window code](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/ContainerFrame.lua#L2334-L2374)
-7. [`AddOnProfilerMetric` in Blizzard's API documentation](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_APIDocumentationGenerated/AddOnProfilerConstantsDocumentation.lua#L19-L37)
-8. [Items arrange backwards in bag on certain characters, Blizzard forums](https://us.forums.blizzard.com/en/wow/t/help-items-arrange-backwards-in-bag-on-certain-characters/1949473)
+5. [Items arrange backwards in bag on certain characters, Blizzard forums](https://us.forums.blizzard.com/en/wow/t/help-items-arrange-backwards-in-bag-on-certain-characters/1949473)
+6. [`GetSortBagsRightToLeft` in Blizzard's API documentation](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_APIDocumentationGenerated/ContainerDocumentation.lua#L363-L371)
+7. [Player report on the order of slots and bags, Blizzard forums](https://us.forums.blizzard.com/en/wow/t/cannot-set-bags-to-loot-to-leftmost-bag-or-reverse-clean-up-order/1404715/12)
+8. [Lua functions, Warcraft Wiki](https://warcraft.wiki.gg/wiki/Lua_functions)
+9. [`BagItemAutoSortButton` in Blizzard's bag window code](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/ContainerFrame.xml#L360-L385)
+10. [`ContainerFrameUtil_EnumerateContainerFrames` in Blizzard's bag window code](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/ContainerFrame.lua#L2334-L2374)
+11. [`AddOnProfilerMetric` in Blizzard's API documentation](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_APIDocumentationGenerated/AddOnProfilerConstantsDocumentation.lua#L19-L37)
