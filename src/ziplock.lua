@@ -12,6 +12,28 @@ local function update_mover_frame()
    frame:SetShown(item_mover:is_active() and not InCombatLockdown())
 end
 
+--- Sort around the locked slots when the player clicks the Clean Up Bags button.
+-- The game's own sort can't leave a slot alone, so it only runs when nothing is locked.
+-- @param saved table: Locks by bag and slot.
+local function replace_sort(saved)
+   local sort_with_game = BagItemAutoSortButton:GetScript("OnClick")
+   BagItemAutoSortButton:SetScript("OnClick", function(...)
+      if ziplock.locks.is_empty(saved) then
+         sort_with_game(...)
+         return
+      end
+      PlaySound(SOUNDKIT.UI_BAG_SORTING_01)
+      item_mover:start_sort(GetTime())
+      update_mover_frame()
+   end)
+
+   -- The gamepad menu and other addons start the game's sort without the button.
+   hooksecurefunc(C_Container, "SortBags", function()
+      item_mover:follow_game_sort(GetTime())
+      update_mover_frame()
+   end)
+end
+
 --- Set up the parts of the addon, once the saved locks are available.
 local function start()
    ZiplockLocks = ZiplockLocks or {}
@@ -32,10 +54,7 @@ local function start()
    end)
    item_buttons:attach()
 
-   hooksecurefunc(C_Container, "SortBags", function()
-      item_mover:start_sort(GetTime())
-      update_mover_frame()
-   end)
+   replace_sort(saved)
 
    frame:RegisterEvent("BAG_UPDATE")
    frame:RegisterEvent("BAG_UPDATE_DELAYED")

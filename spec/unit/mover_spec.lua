@@ -33,13 +33,38 @@ local function build_bags()
          slots[index] = {
             bag = 0,
             slot = index,
-            group = "plain",
+            group = "general",
             is_fixed = false,
             is_busy = bags.busy_slot == index,
             item = item,
          }
       end
       return slots
+   end
+
+   --- Sort items by ID.
+   -- @param item table: Item to sort.
+   -- @return string: The ID as text.
+   function bags.get_sort_key(item)
+      return item.link
+   end
+
+   --- Prefer no bag for any item.
+   -- @return boolean: Always false.
+   function bags.is_preferred()
+      return false
+   end
+
+   --- Fill the backpack first.
+   -- @return boolean: Always true.
+   function bags.is_backpack_first()
+      return true
+   end
+
+   --- Never let items stack.
+   -- @return number: Always 1.
+   function bags.get_max_count()
+      return 1
    end
 
    --- Accept every item.
@@ -94,7 +119,7 @@ describe("mover", function()
    it("does nothing without locks", function()
       saved[0] = nil
       item_mover:start_locks(10)
-      item_mover:start_sort(10)
+      item_mover:follow_game_sort(10)
       assert.is_false(item_mover:is_active())
    end)
 
@@ -116,15 +141,26 @@ describe("mover", function()
       assert.equal(1, bags.made_moves)
    end)
 
-   it("waits for the game's sort to settle", function()
+   it("starts a sort at once", function()
+      bags.items[1], bags.items[2], bags.items[3] = false, APPLE, HEARTHSTONE
       item_mover:start_sort(10)
-      item_mover:step(11)
-      item_mover:handle_change(11.1)
-      item_mover:step(11.3)
-      assert.equal(0, bags.made_moves)
-
-      item_mover:step(11.5)
+      -- The first step finds no stacks to combine.
+      item_mover:step(10)
+      item_mover:step(10.01)
+      assert.same({ APPLE, false, HEARTHSTONE }, bags.items)
       assert.equal(1, bags.made_moves)
+   end)
+
+   it("waits for the game's sort to settle", function()
+      item_mover:follow_game_sort(10)
+      item_mover:step(10.8)
+      item_mover:handle_change(10.9)
+      item_mover:step(10.95)
+      assert.equal(0, bags.reads)
+
+      item_mover:step(11.01)
+      item_mover:step(11.02)
+      assert.same({ APPLE, false, HEARTHSTONE }, bags.items)
    end)
 
    it("waits for busy items, but not forever", function()

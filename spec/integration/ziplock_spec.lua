@@ -9,6 +9,9 @@ local ITEMS = {
    h = { id = 5, name = "Hearthstone", max_count = 1 },
    p = { id = 6, name = "Potion", max_count = 20 },
    r = { id = 7, name = "Rough Stone", max_count = 20, is_reagent = true },
+   j = { id = 8, name = "Junk", max_count = 20, quality = 0, class_id = 7 },
+   w = { id = 9, name = "Wand", max_count = 1, class_id = 2 },
+   H = { id = 6948, name = "Real Hearthstone", max_count = 1 },
 }
 
 -- Longer than any chain of moves in these tests takes.
@@ -44,30 +47,102 @@ describe("ziplock", function()
       assert.is_nil(client.buttons[0][1].padlock)
    end)
 
-   it("sorts the other items around the locked slots", function()
-      client:load_addon({ [0] = { [2] = 5, [4] = 1 } })
+   it("sorts around a locked item without ever moving it", function()
+      client:fill(0, "dhcba...")
+      client:fill(1, "..p.r.")
+      client:load_addon({ [0] = { [2] = 5 } })
+      client.sort_button:click()
       client:advance(LONG_ENOUGH)
 
+      assert.equal("ahbcdp..", client:describe(0))
+      assert.equal("......", client:describe(1))
+      assert.equal("r...", client:describe(5))
+      assert.is_nil(client.picked_up[0][2])
+      assert.equal(0, client.sorts)
+   end)
+
+   it("lets the game sort when nothing is locked", function()
+      client:load_addon()
+      client.sort_button:click()
+      client:advance(LONG_ENOUGH)
+
+      assert.equal("abcdh...", client:describe(0))
+      assert.equal(1, client.sorts)
+      assert.same({}, client.picked_up[0])
+   end)
+
+   it("sorts again after another addon or the gamepad menu starts the game's sort", function()
+      client:load_addon({ [0] = { [2] = 5, [4] = 1 } })
+      client:advance(LONG_ENOUGH)
       C_Container.SortBags()
       client:advance(LONG_ENOUGH)
 
       assert.equal("bhcad...", client:describe(0))
-      assert.equal("......", client:describe(1))
    end)
 
-   it("sorts like the game when nothing is locked", function()
-      client:load_addon()
-      C_Container.SortBags()
+   it("puts the Hearthstone first, then equipment, and junk last", function()
+      client:fill(0, "jawHh...")
+      client:load_addon({ [1] = { [6] = 5 } })
+      client.sort_button:click()
       client:advance(LONG_ENOUGH)
 
-      assert.equal("abcdh...", client:describe(0))
+      assert.equal("Hwaj....", client:describe(0))
+      assert.equal(".....h", client:describe(1))
+   end)
+
+   it("fills the last bag first unless the player reversed the sort", function()
+      client.is_backpack_first = false
+      client:load_addon({ [0] = { [1] = 5 } })
+      client.sort_button:click()
+      client:advance(LONG_ENOUGH)
+
+      assert.equal("h.......", client:describe(0))
+      assert.equal("abcd..", client:describe(1))
+   end)
+
+   it("fills a bag with the item type the player assigned to it", function()
+      client:fill(0, "hjwa....")
+      client.bag_filters[1] = Enum.BagSlotFlags.ClassJunk
+      client:load_addon({ [0] = { [1] = 5 } })
+      client.sort_button:click()
+      client:advance(LONG_ENOUGH)
+
+      assert.equal("hwa.....", client:describe(0))
+      assert.equal("j.....", client:describe(1))
+   end)
+
+   it("combines stacks into the locked one", function()
+      client:fill(0, "p.p.p...")
+      client:set_count(0, 1, 18)
+      client:set_count(0, 3, 7)
+      client:set_count(0, 5, 10)
+      client:load_addon({ [0] = { [3] = 6 } })
+      client.sort_button:click()
+      client:advance(LONG_ENOUGH)
+
+      assert.equal("p.p.....", client:describe(0))
+      assert.equal(20, client.contents[0][3].count)
+      assert.equal(15, client.contents[0][1].count)
+      assert.is_nil(client.picked_up[0][3])
+   end)
+
+   it("waits for the end of combat before it sorts", function()
+      client:load_addon({ [0] = { [1] = 5 } })
+      client:set_combat(true)
+      client.sort_button:click()
+      client:advance(LONG_ENOUGH)
+      assert.equal("hdcba...", client:describe(0))
+
+      client:set_combat(false)
+      client:advance(LONG_ENOUGH)
+      assert.equal("habcd...", client:describe(0))
    end)
 
    it("doesn't sort bags the player excluded", function()
       client:fill(1, "p.r...")
       client.ignored_bags[1] = true
       client:load_addon({ [1] = { [6] = 5 } })
-      C_Container.SortBags()
+      client.sort_button:click()
       client:advance(LONG_ENOUGH)
 
       assert.equal("abcd....", client:describe(0))
