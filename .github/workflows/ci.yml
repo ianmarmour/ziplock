@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  STYLUA_VERSION: 2.7.0
+
+jobs:
+  # Lints, runs the unit tests, and packages the addon.
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            lua_modules
+            ~/.cargo/bin/stylua
+          key: release-ubuntu-24.04-stylua-${{ env.STYLUA_VERSION }}-${{ hashFiles('luarocks.lock') }}
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          make deps
+          cargo install stylua --version "$STYLUA_VERSION" --locked
+      - run: |
+          mkdir -p reports
+          make release BUSTED_ARGS="--output=junit -Xoutput reports/unit.xml"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-report
+          path: reports/unit.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ziplock
+          path: dist/*.zip
+
+  integ:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: lua_modules
+          key: integ-ubuntu-24.04-${{ hashFiles('luarocks.lock') }}
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: make deps
+      - run: |
+          mkdir -p reports
+          make integ BUSTED_ARGS="--output=junit -Xoutput reports/integration.xml"
+      - run: make coverage
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-report
+          path: |
+            reports/integration.xml
+            reports/coverage.txt
+            reports/coverage.svg
+
+  # Publishes the coverage badge on a branch of its own, so CI never commits to main.
+  badge:
+    if: github.ref == 'refs/heads/main'
+    needs: integ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integration-test-report
+          path: reports
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git init --quiet --initial-branch badges badges
+          cp reports/coverage.svg badges
+          cd badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add coverage.svg
+          git commit --quiet --message "Update coverage badge"
+          git push --force "https://github.com/$GITHUB_REPOSITORY.git" badges
