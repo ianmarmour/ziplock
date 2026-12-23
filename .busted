@@ -1,0 +1,7 @@
+return {
+   default = {
+      ["shuffle-tests"] = true,
+      lpath = "./?.lua",
+      pattern = "_spec",
+   },
+}

@@ -38,3 +38,10 @@ luac.out
 *.i*86
 *.x86_64
 *.hex
+
+# Built output and installed dependencies
+/dist/
+/lua_modules/
+
+# Test reports
+/reports/
