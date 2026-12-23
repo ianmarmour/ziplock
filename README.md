@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/header.png" alt="Ziplock - For WoW Forever" width="100%">
+  <img src="docs/images/header.png" alt="Ziplock" width="100%">
 </p>
 
 <p align="center">
@@ -58,6 +58,4 @@ Other targets for development:
 
 Created by Ian Armour. Released under the [MIT License](LICENSE).
 
-The coins, potion, and gems in the header image are artwork from World of Warcraft, © Blizzard Entertainment, Inc., and
-aren't covered by the MIT License. World of Warcraft is a trademark of Blizzard Entertainment, Inc. Ziplock is not
-affiliated with Blizzard Entertainment.
+World of Warcraft is a trademark of Blizzard Entertainment, Inc. Ziplock is not affiliated with Blizzard Entertainment.
