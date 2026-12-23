@@ -1,0 +1,5 @@
+return {
+   include = { "^src/" },
+   statsfile = "reports/coverage.stats",
+   reportfile = "reports/coverage.txt",
+}
