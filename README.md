@@ -58,4 +58,6 @@ Other targets for development:
 
 Created by Ian Armour. Released under the [MIT License](LICENSE).
 
-World of Warcraft is a trademark of Blizzard Entertainment, Inc. Ziplock is not affiliated with Blizzard Entertainment.
+The coins, potion, and gems in the header image are artwork from World of Warcraft, © Blizzard Entertainment, Inc., and
+aren't covered by the MIT License. World of Warcraft is a trademark of Blizzard Entertainment, Inc. Ziplock is not
+affiliated with Blizzard Entertainment.
