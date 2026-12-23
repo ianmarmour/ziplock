@@ -1,13 +1,16 @@
 --- Decides where items belong and which moves get them there.
--- Slots are a list in bag and slot order. Each one has a `bag`, a `slot`, a `group` naming the bags the game sorts
--- together, `is_fixed` when the game's sort skips the bag, `is_busy` while the game is moving the item, and an `item`
--- when it isn't empty. Each item has an `id`, a `link`, and a `count`.
+-- Slots are a list in bag and slot order. Each one has a `bag`, a `slot`, a `group` naming the bags that are sorted
+-- together, `is_fixed` when the player excluded the bag from sorting, `is_busy` while the game is moving the item, and
+-- an `item` when it isn't empty. Each item has an `id`, a `link`, and a `count`.
 -- @module plan
 local _, ziplock = ...
 local locks = ziplock.locks
 
 local plan = {}
 ziplock.plan = plan
+
+--- Group of the bags that hold anything. Every other group is meant for certain items.
+plan.GENERAL_GROUP = "general"
 
 -- Stands in for an item in an empty slot, so lists of items never have holes.
 local EMPTY = {}
@@ -25,6 +28,14 @@ end
 -- @return boolean: true when it makes no difference which stack is in a slot.
 local function is_same_stack(item, other)
    return item.link == other.link and item.count == other.count
+end
+
+--- Check whether a slot holds the item it is locked to.
+-- @param slot table: Slot to check.
+-- @param saved table: Locks by bag and slot.
+-- @return boolean: true when the stack has to stay in the slot.
+local function is_locked_in_place(slot, saved)
+   return slot.item ~= nil and slot.item.id == locks.get(saved, slot.bag, slot.slot)
 end
 
 --- Find the first slot holding an item that isn't taken by another lock.
@@ -45,14 +56,14 @@ end
 -- Locks without a matching item are left out, so their slots stay usable.
 -- @param slots table: List of slots.
 -- @param saved table: Locks by bag and slot.
--- @return table: Position of the stack to use, by position of the locked slot.
+-- @return table, table: Position of the stack to use, by position of the locked slot, and the set of positions in use.
 function plan.find_sources(slots, saved)
    local sources = {}
    local claimed = {}
 
    -- Stacks already in place are matched first, so they never move to satisfy another lock.
    for index, slot in ipairs(slots) do
-      if slot.item and slot.item.id == locks.get(saved, slot.bag, slot.slot) then
+      if is_locked_in_place(slot, saved) then
          sources[index] = index
          claimed[index] = true
       end
@@ -69,7 +80,7 @@ function plan.find_sources(slots, saved)
       end
    end
 
-   return sources
+   return sources, claimed
 end
 
 --- Find the locked slot a stack belongs in.
@@ -78,137 +89,13 @@ end
 -- @param position number: Position of the stack.
 -- @return number or nil: Position of the locked slot, or nil when no lock uses the stack.
 function plan.find_lock(slots, saved, position)
-   for index, source in pairs(plan.find_sources(slots, saved)) do
+   local sources = plan.find_sources(slots, saved)
+   for index, source in pairs(sources) do
       if source == position then
          return index
       end
    end
    return nil
-end
-
---- Find the last empty entry in a list of items.
--- @param entries table: List of items.
--- @return number or nil: Position of the entry, or nil when there is none.
-local function find_last_empty(entries)
-   for index = #entries, 1, -1 do
-      if entries[index] == EMPTY then
-         return index
-      end
-   end
-   return nil
-end
-
---- Grow or shrink a list of items to an exact size, using up empty entries before items.
--- @param entries table: List of items to change.
--- @param size number: Size the list must have.
--- @param homeless table: List that receives the items that don't fit.
-local function fit_entries(entries, size, homeless)
-   while #entries > size do
-      local empty = find_last_empty(entries)
-      if empty then
-         table.remove(entries, empty)
-      else
-         table.insert(homeless, { item = table.remove(entries) })
-      end
-   end
-
-   while #entries < size do
-      table.insert(entries, (find_last_empty(entries) or #entries) + 1, EMPTY)
-   end
-end
-
---- Count the separate runs of empty slots.
--- @param slots table: List of slots.
--- @param order table: Positions of the slots to look at, in order.
--- @return number: Number of runs.
-local function count_empty_runs(slots, order)
-   local runs = 0
-   local was_empty = false
-   for _, index in ipairs(order) do
-      local is_empty = slots[index].item == nil
-      if is_empty and not was_empty then
-         runs = runs + 1
-      end
-      was_empty = is_empty
-   end
-   return runs
-end
-
---- Reverse the order of the bags, keeping the slots within each bag in order.
--- @param slots table: List of slots.
--- @param order table: Positions of the slots, in order.
--- @return table: Positions of the slots, with the last bag first.
-local function reverse_bags(slots, order)
-   local reversed = {}
-   local insert_at = 1
-   local previous_bag
-   for _, index in ipairs(order) do
-      if slots[index].bag ~= previous_bag then
-         previous_bag = slots[index].bag
-         insert_at = 1
-      end
-      table.insert(reversed, insert_at, index)
-      insert_at = insert_at + 1
-   end
-   return reversed
-end
-
---- Put the slots of a group in the order the game's sort filled them.
--- The game doesn't say which bag it fills first, but it always leaves the empty slots together.
--- @param slots table: List of slots.
--- @param order table: Positions of the group's slots, in bag order.
--- @return table: Positions of the group's slots, in sort order.
-local function find_sort_order(slots, order)
-   local reversed = reverse_bags(slots, order)
-   if count_empty_runs(slots, reversed) < count_empty_runs(slots, order) then
-      return reversed
-   end
-   return order
-end
-
---- List the slots of each group the game sorts together.
--- @param slots table: List of slots.
--- @return table: List of groups, each a list of slot positions.
-local function list_groups(slots)
-   local groups = {}
-   local group_by_name = {}
-   for index, slot in ipairs(slots) do
-      if not slot.is_fixed then
-         local group = group_by_name[slot.group]
-         if not group then
-            group = {}
-            group_by_name[slot.group] = group
-            table.insert(groups, group)
-         end
-         table.insert(group, index)
-      end
-   end
-   return groups
-end
-
---- Close up a sorted group around its locked slots, keeping the order of the other items.
--- @param slots table: List of slots.
--- @param order table: Positions of the group's slots, in sort order.
--- @param sources table: Result of `plan.find_sources`.
--- @param claimed table: Set of positions whose stack belongs in a locked slot.
--- @param target table: Item for each slot, updated in place.
--- @param homeless table: List that receives the items that don't fit.
-local function sort_around_locks(slots, order, sources, claimed, target, homeless)
-   local open_slots = {}
-   local entries = {}
-   for _, index in ipairs(order) do
-      if not sources[index] then
-         table.insert(open_slots, index)
-      end
-      if not claimed[index] then
-         table.insert(entries, get_item(slots[index]))
-      end
-   end
-
-   fit_entries(entries, #open_slots, homeless)
-   for entry_index, index in ipairs(open_slots) do
-      target[index] = entries[entry_index]
-   end
 end
 
 --- Find an empty slot for an item that lost its place to a lock.
@@ -234,55 +121,178 @@ local function find_home(slots, target, entry, can_hold)
    return fixed_home
 end
 
---- Work out which item belongs in every slot.
+--- Put items that lost their place in any slot that is left. Items that don't fit anywhere are left out.
 -- @param slots table: List of slots.
--- @param saved table: Locks by bag and slot.
+-- @param target table: Item for each slot, updated in place.
+-- @param homeless table: List with the `item` of each entry, and the `source` of the stack that replaced it, if any.
 -- @param can_hold function: Takes a bag index and an item, and returns whether the bag accepts it.
--- @param is_sorted boolean: true right after the game's sort, to keep its order around the locked slots. Otherwise only
--- the items that locks affect change place.
--- @return table: List with the item for each slot. Empty slots have an item without an `id`.
-function plan.build_target(slots, saved, can_hold, is_sorted)
-   local sources = plan.find_sources(slots, saved)
-   local claimed = {}
-   for _, source in pairs(sources) do
-      claimed[source] = true
-   end
-
-   local target = {}
-   for index, slot in ipairs(slots) do
-      if claimed[index] then
-         target[index] = EMPTY
-      else
-         target[index] = get_item(slot)
-      end
-   end
-
-   local homeless = {}
-   for index, slot in ipairs(slots) do
-      local is_kept = slot.is_fixed or not is_sorted
-      if sources[index] and is_kept and slot.item and not claimed[index] then
-         table.insert(homeless, { item = slot.item, source = sources[index] })
-      end
-   end
-
-   if is_sorted then
-      for _, order in ipairs(list_groups(slots)) do
-         sort_around_locks(slots, find_sort_order(slots, order), sources, claimed, target, homeless)
-      end
-   end
-
-   for index, source in pairs(sources) do
-      target[index] = slots[source].item
-   end
-
+local function place_homeless(slots, target, homeless, can_hold)
    for _, entry in ipairs(homeless) do
       local home = find_home(slots, target, entry, can_hold)
       if home then
          target[home] = entry.item
       end
    end
+end
 
+--- Work out which item belongs in every slot when only the items that locks affect change place.
+-- @param slots table: List of slots.
+-- @param saved table: Locks by bag and slot.
+-- @param can_hold function: Takes a bag index and an item, and returns whether the bag accepts it.
+-- @return table: List with the item for each slot. Empty slots have an item without an `id`.
+function plan.build_target(slots, saved, can_hold)
+   local sources, claimed = plan.find_sources(slots, saved)
+   local target = {}
+   local homeless = {}
+   for index, slot in ipairs(slots) do
+      local source = sources[index]
+      if source then
+         target[index] = slots[source].item
+         if slot.item and not claimed[index] then
+            table.insert(homeless, { item = slot.item, source = source })
+         end
+      elseif claimed[index] then
+         target[index] = EMPTY
+      else
+         target[index] = get_item(slot)
+      end
+   end
+
+   place_homeless(slots, target, homeless, can_hold)
    return target
+end
+
+--- Check whether an entry comes before another in a sort.
+-- @param entry table: Entry with a `key`.
+-- @param other table: Entry with a `key`.
+-- @return boolean: true when the entry comes first.
+local function is_sorted_before(entry, other)
+   return entry.key < other.key
+end
+
+--- List the groups of bags to sort, each with its open slots in the order they fill up.
+-- @param slots table: List of slots.
+-- @param sources table: Result of `plan.find_sources`.
+-- @param is_backpack_first boolean: false to fill the last bag first. Slots within a bag always fill up in order.
+-- @return table: List of groups, with the general one first. Each has a `bag`, any one of its bags, and `open_slots`,
+-- a list of slot positions.
+local function list_groups(slots, sources, is_backpack_first)
+   local general = { open_slots = {} }
+   local groups = { general }
+   local group_by_name = { [plan.GENERAL_GROUP] = general }
+   for index, slot in ipairs(slots) do
+      if not slot.is_fixed and not sources[index] then
+         local group = group_by_name[slot.group]
+         if not group then
+            group = { open_slots = {} }
+            group_by_name[slot.group] = group
+            table.insert(groups, group)
+         end
+
+         if slot.bag ~= group.bag then
+            group.bag = slot.bag
+            group.bag_start = is_backpack_first and #group.open_slots + 1 or 1
+         end
+         table.insert(group.open_slots, group.bag_start, index)
+         group.bag_start = group.bag_start + 1
+      end
+   end
+   return groups
+end
+
+--- Fill the open slots of a group with the items it takes.
+-- @param group table: Group from `list_groups`. The slots that get an item are removed from its `open_slots`.
+-- @param entries table: Sorted list of entries, each with an `item`.
+-- @param target table: Item for each slot, updated in place.
+-- @param is_taken function: Takes a bag index and an item, and returns whether the group takes it.
+-- @return table: Sorted list of the entries that are left.
+local function fill_group(group, entries, target, is_taken)
+   local rest = {}
+   for _, entry in ipairs(entries) do
+      if group.open_slots[1] and is_taken(group.bag, entry.item) then
+         target[table.remove(group.open_slots, 1)] = entry.item
+      else
+         table.insert(rest, entry)
+      end
+   end
+   return rest
+end
+
+--- Work out which item belongs in every slot when all the items are sorted around the locked ones.
+-- @param slots table: List of slots.
+-- @param saved table: Locks by bag and slot.
+-- @param bags table: The `bags` module, or a stand-in with the same functions.
+-- @return table: List with the item for each slot. Empty slots have an item without an `id`.
+function plan.build_sorted_target(slots, saved, bags)
+   local sources, claimed = plan.find_sources(slots, saved)
+   local target = {}
+   local entries = {}
+   for index, slot in ipairs(slots) do
+      local source = sources[index]
+      local is_kept = slot.is_fixed and not source
+      if source then
+         target[index] = slots[source].item
+      elseif is_kept and not claimed[index] then
+         target[index] = get_item(slot)
+      else
+         target[index] = EMPTY
+      end
+      if slot.item and not is_kept and not claimed[index] then
+         table.insert(entries, { item = slot.item, key = bags.get_sort_key(slot.item) })
+      end
+   end
+   table.sort(entries, is_sorted_before)
+
+   -- Bags meant for certain items get those first. What doesn't fit there, or belongs nowhere, fills up the rest.
+   local groups = list_groups(slots, sources, bags.is_backpack_first())
+   for _, group in ipairs(groups) do
+      entries = fill_group(group, entries, target, bags.is_preferred)
+   end
+   for _, group in ipairs(groups) do
+      entries = fill_group(group, entries, target, bags.can_hold)
+   end
+
+   place_homeless(slots, target, entries, bags.can_hold)
+   return target
+end
+
+--- Find the stacks that have room left.
+-- @param slots table: List of slots.
+-- @param saved table: Locks by bag and slot.
+-- @param get_max_count function: Takes an item, and returns the size of a full stack.
+-- @return table, number: Lists of slots by item link, with locked stacks first, and the number of stacks.
+local function find_open_stacks(slots, saved, get_max_count)
+   local stacks_by_link = {}
+   local count = 0
+   for _, slot in ipairs(slots) do
+      local item = slot.item
+      local is_usable = item and not slot.is_fixed and not slot.is_busy
+      if is_usable and item.count < get_max_count(item) then
+         local stacks = stacks_by_link[item.link] or {}
+         stacks_by_link[item.link] = stacks
+         table.insert(stacks, is_locked_in_place(slot, saved) and 1 or #stacks + 1, slot)
+         count = count + 1
+      end
+   end
+   return stacks_by_link, count
+end
+
+--- List the moves that combine stacks. A stack in a slot locked to it stays there, and is filled up first.
+-- No slot is used twice, so the moves can all be made at once. Repeat with fresh slots until the list is empty.
+-- @param slots table: List of slots.
+-- @param saved table: Locks by bag and slot.
+-- @param get_max_count function: Takes an item, and returns the size of a full stack.
+-- @return table, number: List of moves, each with the slots to move `from` and `to`, and the number of stacks that have
+-- room left.
+function plan.list_merges(slots, saved, get_max_count)
+   local stacks_by_link, count = find_open_stacks(slots, saved, get_max_count)
+   local moves = {}
+   for _, stacks in pairs(stacks_by_link) do
+      while #stacks > 1 and not is_locked_in_place(stacks[#stacks], saved) do
+         table.insert(moves, { from = table.remove(stacks), to = table.remove(stacks, 1) })
+      end
+   end
+   return moves, count
 end
 
 --- Build the move that puts a stack in a slot.

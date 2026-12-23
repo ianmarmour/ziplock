@@ -3,6 +3,7 @@
 -- @module bags
 local _, ziplock = ...
 local locks = ziplock.locks
+local plan = ziplock.plan
 
 local bags = {}
 ziplock.bags = bags
@@ -20,7 +21,46 @@ local BAG_NAMES = {
    [Enum.BagIndex.ReagentBag] = BAG_NAME_BAG_REAGENT,
 }
 
--- Item types the player can assign to a bag, which the game's sort then fills first.
+-- Item classes in the order a sort puts them, with the item type a player can assign to a bag that covers each one.
+local CLASSES = {
+   { id = Enum.ItemClass.Weapon, filter = Enum.BagSlotFlags.ClassEquipment },
+   { id = Enum.ItemClass.Armor, filter = Enum.BagSlotFlags.ClassEquipment },
+   { id = Enum.ItemClass.Projectile, filter = Enum.BagSlotFlags.ClassEquipment },
+   { id = Enum.ItemClass.Quiver, filter = Enum.BagSlotFlags.ClassEquipment },
+   { id = Enum.ItemClass.Container },
+   { id = Enum.ItemClass.Consumable, filter = Enum.BagSlotFlags.ClassConsumables },
+   { id = Enum.ItemClass.ItemEnhancement, filter = Enum.BagSlotFlags.ClassConsumables },
+   { id = Enum.ItemClass.Profession, filter = Enum.BagSlotFlags.ClassProfessionGoods },
+   { id = Enum.ItemClass.Tradegoods, filter = Enum.BagSlotFlags.ClassProfessionGoods },
+   { id = Enum.ItemClass.Gem, filter = Enum.BagSlotFlags.ClassProfessionGoods },
+   { id = Enum.ItemClass.Recipe, filter = Enum.BagSlotFlags.ClassProfessionGoods },
+   { id = Enum.ItemClass.Reagent, filter = Enum.BagSlotFlags.ClassReagents },
+   { id = Enum.ItemClass.Questitem, filter = Enum.BagSlotFlags.ClassQuestItems },
+   { id = Enum.ItemClass.Key },
+   { id = Enum.ItemClass.Miscellaneous },
+}
+local CLASS_RANKS = {}
+local CLASS_FILTERS = {}
+for rank, class in ipairs(CLASSES) do
+   CLASS_RANKS[class.id] = rank
+   CLASS_FILTERS[class.id] = class.filter
+end
+
+-- The game puts the Hearthstone first and junk last.
+local HEARTHSTONE = 6948
+local FIRST_RANK = 0
+local OTHER_RANK = #CLASSES + 1
+local JUNK_RANK = #CLASSES + 2
+
+-- Class, subclass, equipment slot, quality, item level, item ID, link, and stack size. Every number has a fixed width,
+-- so the keys sort like the numbers in them.
+local SORT_KEY = "%02d:%03d:%03d:%02d:%05d:%08d:%s:%05d"
+-- Subtracted from, to put the highest numbers first.
+local MAX_QUALITY = 99
+local MAX_LEVEL = 99999
+local MAX_COUNT = 99999
+
+-- Item types the player can assign to a bag, which a sort then fills with those items first.
 local FILTERS = {
    Enum.BagSlotFlags.ClassEquipment,
    Enum.BagSlotFlags.ClassConsumables,
@@ -76,7 +116,22 @@ local function is_sort_disabled(bag)
    return C_Container.GetBagSlotFlag(bag, Enum.BagSlotFlags.DisableAutoSort)
 end
 
---- Name the group of bags the game sorts together with a bag.
+--- List the item types the player assigned to a bag.
+-- @param bag number: Bag index.
+-- @return table: List of flags from `Enum.BagSlotFlags`.
+local function list_filters(bag)
+   local filters = {}
+   if bag ~= Enum.BagIndex.Backpack then
+      for _, filter in ipairs(FILTERS) do
+         if C_Container.GetBagSlotFlag(bag, filter) then
+            table.insert(filters, filter)
+         end
+      end
+   end
+   return filters
+end
+
+--- Name the group of bags that are sorted together with a bag.
 -- @param bag number: Bag index.
 -- @return string: Text that is equal for bags in the same group.
 local function get_group(bag)
@@ -84,15 +139,12 @@ local function get_group(bag)
       return "reagent"
    end
 
-   local parts = { tostring(get_family(bag)) }
-   if bag ~= Enum.BagIndex.Backpack then
-      for _, filter in ipairs(FILTERS) do
-         if C_Container.GetBagSlotFlag(bag, filter) then
-            table.insert(parts, tostring(filter))
-         end
-      end
+   local family = get_family(bag)
+   local filters = list_filters(bag)
+   if family == 0 and #filters == 0 then
+      return plan.GENERAL_GROUP
    end
-   return table.concat(parts, ":")
+   return tostring(family) .. ":" .. table.concat(filters, ":")
 end
 
 --- Read one slot.
@@ -171,14 +223,37 @@ function bags.read()
    return slots
 end
 
+--- Check whether an item is a crafting reagent.
+-- @param item table: Item with an `id`.
+-- @return boolean: true when the item can go in the reagent bag.
+local function is_reagent(item)
+   local is_crafting_reagent = select(17, C_Item.GetItemInfo(item.id))
+   return is_crafting_reagent == true
+end
+
+--- Get the class of an item.
+-- @param item table: Item with an `id`.
+-- @return number, number: Class from `Enum.ItemClass`, and subclass.
+local function get_class(item)
+   local class_id, subclass_id = select(6, C_Item.GetItemInfoInstant(item.id))
+   return class_id or Enum.ItemClass.Miscellaneous, subclass_id or 0
+end
+
+--- Get the quality and item level of an item.
+-- @param item table: Item with a `link`.
+-- @return number, number: Quality from `Enum.ItemQuality`, and item level.
+local function get_quality(item)
+   local _, _, quality, level = C_Item.GetItemInfo(item.link)
+   return quality or Enum.ItemQuality.Common, level or 0
+end
+
 --- Check whether a bag accepts an item.
 -- @param bag number: Bag index.
 -- @param item table: Item with an `id`.
 -- @return boolean: true when the item can go in the bag.
 function bags.can_hold(bag, item)
    if bag == REAGENT_BAG then
-      local is_reagent = select(17, C_Item.GetItemInfo(item.id))
-      return is_reagent == true
+      return is_reagent(item)
    end
 
    local bag_family = get_family(bag)
@@ -187,11 +262,81 @@ function bags.can_hold(bag, item)
    end
 
    -- The family of a bag is what it holds, not where it goes.
-   local class_id = select(6, C_Item.GetItemInfoInstant(item.id))
-   if class_id == Enum.ItemClass.Container then
+   if get_class(item) == Enum.ItemClass.Container then
       return false
    end
    return bit.band(C_Item.GetItemFamily(item.id) or 0, bag_family) ~= 0
+end
+
+--- Check whether an item is of a type that players can assign to a bag.
+-- @param item table: Item with an `id` and a `link`.
+-- @param filter number: Flag from `Enum.BagSlotFlags`.
+-- @return boolean: true when the item is of the type.
+local function is_type(item, filter)
+   if filter == Enum.BagSlotFlags.ClassReagents and is_reagent(item) then
+      return true
+   end
+
+   if get_quality(item) == Enum.ItemQuality.Poor then
+      return filter == Enum.BagSlotFlags.ClassJunk
+   end
+   return CLASS_FILTERS[get_class(item)] == filter
+end
+
+--- Check whether a bag is meant for items like this one, so a sort puts it there first.
+-- @param bag number: Bag index.
+-- @param item table: Item with an `id` and a `link`.
+-- @return boolean: true when the item goes in the bag before any other.
+function bags.is_preferred(bag, item)
+   if bag == REAGENT_BAG or get_family(bag) ~= 0 then
+      return bags.can_hold(bag, item)
+   end
+
+   for _, filter in ipairs(list_filters(bag)) do
+      if is_type(item, filter) then
+         return true
+      end
+   end
+   return false
+end
+
+--- Get the text that decides where an item goes in a sort.
+-- The game doesn't say how it sorts, so this only comes close to its order.
+-- @param item table: Item with an `id`, a `link`, and a `count`.
+-- @return string: Text that sorts before that of the items that come after this one.
+function bags.get_sort_key(item)
+   local class_id, subclass_id = get_class(item)
+   local quality, level = get_quality(item)
+   local rank = CLASS_RANKS[class_id] or OTHER_RANK
+   if item.id == HEARTHSTONE then
+      rank = FIRST_RANK
+   elseif quality == Enum.ItemQuality.Poor then
+      rank = JUNK_RANK
+   end
+
+   return SORT_KEY:format(
+      rank,
+      subclass_id,
+      C_Item.GetItemInventoryTypeByID(item.id) or 0,
+      MAX_QUALITY - quality,
+      MAX_LEVEL - level,
+      item.id,
+      item.link,
+      MAX_COUNT - item.count
+   )
+end
+
+--- Get the size of a full stack of an item.
+-- @param item table: Item with an `id`.
+-- @return number: Number of items in a full stack.
+function bags.get_max_count(item)
+   return C_Item.GetItemMaxStackSizeByID(item.id) or 1
+end
+
+--- Check which bag a sort fills first. By default that is the last bag, which is the leftmost button on the bag bar.
+-- @return boolean: true when it is the backpack.
+function bags.is_backpack_first()
+   return C_Container.GetSortBagsRightToLeft()
 end
 
 --- Check whether moving items now would fail or get in the player's way.

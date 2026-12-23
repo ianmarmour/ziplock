@@ -1,6 +1,7 @@
 --- Stands in for the parts of the game client that the addon uses.
 -- Moves and sorts take effect after a delay, as they do on a real server, and time only passes in `advance`.
 -- @module spec.integration.fake_client
+local fake_widgets = require("spec.integration.fake_widgets")
 local loader = require("spec.loader")
 
 local fake_client = {}
@@ -23,14 +24,15 @@ local Client = {}
 Client.__index = Client
 
 --- Create a client and install its functions as globals.
--- @param options table: `items` with an `id`, `name`, `max_count`, and optionally `is_reagent` for each letter, and
--- `sizes` with the number of slots by bag index.
+-- @param options table: `items` for each letter with an `id`, a `name`, a `max_count`, and optionally `is_reagent`,
+-- `quality`, and `class_id`, and `sizes` with the number of slots by bag index.
 -- @return table: The client.
 function fake_client.new(options)
    local client = setmetatable({
       now = 100,
       items = options.items,
       items_by_id = {},
+      items_by_link = {},
       sizes = options.sizes,
       contents = {},
       busy = {},
@@ -38,15 +40,21 @@ function fake_client.new(options)
       reads = 0,
       frames = {},
       ignored_bags = {},
+      bag_filters = {},
+      picked_up = {},
+      sorts = 0,
+      is_backpack_first = true,
       is_in_combat = false,
       is_refusing = false,
    }, Client)
    for _, item in pairs(options.items) do
       client.items_by_id[item.id] = item
+      client.items_by_link[item.name] = item
    end
    for bag = 0, REAGENT_BAG do
       client.contents[bag] = {}
       client.busy[bag] = {}
+      client.picked_up[bag] = {}
    end
    client:install_items()
    client:install_frames()
@@ -62,6 +70,14 @@ function Client:fill(bag, text)
       local item = self.items[text:sub(slot, slot)]
       self.contents[bag][slot] = item and { id = item.id, count = 1 }
    end
+end
+
+--- Change the size of a stack at once.
+-- @param bag number: Bag index.
+-- @param slot number: Slot index in the bag.
+-- @param count number: Number of items in the stack.
+function Client:set_count(bag, slot, count)
+   self.contents[bag][slot].count = count
 end
 
 --- Write the contents of a bag as text.
@@ -165,6 +181,7 @@ function Client:pick_up(bag, slot)
    end
    if not from then
       if stack then
+         self.picked_up[bag][slot] = true
          self.cursor = { bag = bag, slot = slot }
          self.busy[bag][slot] = true
       end
@@ -194,8 +211,9 @@ function Client:clear_cursor()
    end
 end
 
---- Sort the bags by item ID, as the game's own sort would.
+--- Sort the bags by item ID, moving any item. The real sort also moves every item, but in another order.
 function Client:sort()
+   self.sorts = self.sorts + 1
    self:request(function()
       local stacks = {}
       local open_slots = {}
@@ -231,7 +249,24 @@ function Client:install_items()
          ClassQuestItems = 32,
          ClassReagents = 64,
       },
-      ItemClass = { Container = 1 },
+      ItemClass = {
+         Consumable = 0,
+         Container = 1,
+         Weapon = 2,
+         Gem = 3,
+         Armor = 4,
+         Reagent = 5,
+         Projectile = 6,
+         Tradegoods = 7,
+         ItemEnhancement = 8,
+         Recipe = 9,
+         Quiver = 11,
+         Questitem = 12,
+         Key = 13,
+         Miscellaneous = 15,
+         Profession = 19,
+      },
+      ItemQuality = { Poor = 0, Common = 1 },
    }
    _G.BAG_NAME_BACKPACK = "Backpack"
    _G.BAG_NAME_BAG_1 = "Bag 1"
@@ -251,7 +286,13 @@ function Client:install_items()
          return self.ignored_bags[0] == true
       end,
       GetBagSlotFlag = function(bag, flag)
-         return flag == Enum.BagSlotFlags.DisableAutoSort and self.ignored_bags[bag] == true
+         if flag == Enum.BagSlotFlags.DisableAutoSort then
+            return self.ignored_bags[bag] == true
+         end
+         return self.bag_filters[bag] == flag
+      end,
+      GetSortBagsRightToLeft = function()
+         return self.is_backpack_first
       end,
       GetContainerItemInfo = function(bag, slot)
          self.reads = self.reads + 1
@@ -281,10 +322,21 @@ function Client:install_items()
       GetItemNameByID = function(item)
          return self.items_by_id[item] and self.items_by_id[item].name or item
       end,
-      GetItemInfo = function(item_id)
-         local values = {}
-         values[IS_REAGENT_POSITION] = self.items_by_id[item_id].is_reagent == true
+      GetItemInfo = function(id_or_link)
+         local item = self.items_by_id[id_or_link] or self.items_by_link[id_or_link]
+         local values = { item.name, item.name, item.quality or Enum.ItemQuality.Common, 1 }
+         values[IS_REAGENT_POSITION] = item.is_reagent == true
          return unpack(values, 1, IS_REAGENT_POSITION)
+      end,
+      GetItemInfoInstant = function(item_id)
+         local class_id = self.items_by_id[item_id].class_id or Enum.ItemClass.Miscellaneous
+         return item_id, nil, nil, nil, nil, class_id, 0
+      end,
+      GetItemInventoryTypeByID = function()
+         return 0
+      end,
+      GetItemMaxStackSizeByID = function(item_id)
+         return self.items_by_id[item_id].max_count
       end,
    }
 
@@ -308,42 +360,6 @@ function Client:install_items()
    _G.GetTime = function()
       return self.now
    end
-end
-
---- Create a stand-in for a texture.
--- @return table: Texture that remembers whether it is shown.
-local function create_texture()
-   local texture = { is_shown = true }
-   for _, name in ipairs({ "SetTexture", "SetTexCoord", "SetSize", "SetPoint", "SetDrawLayer" }) do
-      texture[name] = function() end
-   end
-   function texture:SetShown(is_shown)
-      self.is_shown = is_shown
-   end
-   return texture
-end
-
---- Create a stand-in for an item button in the bag window.
--- @param bag number: Bag index.
--- @param slot number: Slot index in the bag.
--- @return table: The button.
-local function create_item_button(bag, slot)
-   local button = {}
-   function button:GetBagID()
-      return bag
-   end
-   function button:GetID()
-      return slot
-   end
-   function button:CreateTexture()
-      self.padlock = create_texture()
-      return self.padlock
-   end
-   function button:HookScript(script, handler)
-      assert(script == "OnMouseUp" and not self.on_mouse_up, "the button was hooked twice")
-      self.on_mouse_up = handler
-   end
-   return button
 end
 
 --- Install the frame functions and a combined bag window.
@@ -385,39 +401,18 @@ function Client:install_frames()
    for bag = 0, REAGENT_BAG do
       self.buttons[bag] = {}
       for slot = 1, self.sizes[bag] or 0 do
-         self.buttons[bag][slot] = create_item_button(bag, slot)
+         self.buttons[bag][slot] = fake_widgets.create_item_button(bag, slot)
          table.insert(self.window.Items, self.buttons[bag][slot])
       end
    end
+   self.sort_button = fake_widgets.create_button(function()
+      C_Container.SortBags()
+   end)
+   _G.BagItemAutoSortButton = self.sort_button
+   _G.SOUNDKIT = { UI_BAG_SORTING_01 = 43937 }
+   _G.PlaySound = function() end
    _G.ContainerFrameCombinedBags = self.window
    _G.ContainerFrameContainer = { ContainerFrames = {} }
-end
-
---- Create a stand-in for a menu entry, which can hold more entries.
--- @param text string or nil: Label of the entry.
--- @param on_click function or nil: Called when the entry is clicked.
--- @return table: The entry.
-local function create_entry(text, on_click)
-   local entry = { text = text, on_click = on_click, entries = {} }
-   for _, kind in ipairs({ "CreateButton", "CreateTitle", "CreateDivider", "CreateFrame" }) do
-      entry[kind] = function(self, child_text, child_on_click)
-         local child = create_entry(child_text, child_on_click)
-         child.kind = kind
-         table.insert(self.entries, child)
-         return child
-      end
-   end
-   function entry:SetGridMode(_, columns)
-      self.columns = columns
-   end
-   function entry:SetMaximumWidth() end
-   function entry:AddInitializer(initializer)
-      self.initializer = initializer
-   end
-   function entry:SetTooltip(fill)
-      self.fill_tooltip = fill
-   end
-   return entry
 end
 
 --- Install the menu and tooltip functions.
@@ -425,7 +420,7 @@ function Client:install_menus()
    _G.MenuConstants = { HorizontalGridDirection = 3 }
    _G.MenuUtil = {
       CreateContextMenu = function(owner, generator)
-         self.menu = create_entry()
+         self.menu = fake_widgets.create_entry()
          generator(owner, self.menu)
       end,
    }

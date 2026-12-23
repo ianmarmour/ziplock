@@ -25,7 +25,7 @@ local function build_slots(contents, options)
          table.insert(slots, {
             bag = bag,
             slot = slot,
-            group = groups[bag] or "plain",
+            group = groups[bag] or plan.GENERAL_GROUP,
             is_fixed = fixed[bag] == true,
             is_busy = false,
             item = item,
@@ -83,16 +83,39 @@ local function accept_lowercase_in_bag_1(bag, item)
    return bag ~= 1 or item.link:match("%l") ~= nil
 end
 
+--- Prefer no bag for any item.
+-- @return boolean: Always false.
+local function prefer_none()
+   return false
+end
+
+--- Build a stand-in for the `bags` module that sorts items by their letter.
+-- @param options table: Optionally `can_hold`, `is_preferred`, and `is_last_bag_first`.
+-- @return table: The stand-in.
+local function build_bags(options)
+   return {
+      can_hold = options.can_hold or accept_all,
+      is_preferred = options.is_preferred or prefer_none,
+      is_backpack_first = function()
+         return not options.is_last_bag_first
+      end,
+      get_sort_key = function(item)
+         return item.link
+      end,
+   }
+end
+
 --- Make rounds of moves until there are none left, checking that every move is allowed.
 -- @param slots table: List of slots, updated in place.
--- @param target table: Result of `plan.build_target`.
+-- @param target table: Item for each slot.
 -- @param can_hold function: Takes a bag index and an item, and returns whether the bag accepts it.
--- @return number: Number of rounds it took.
+-- @return table: Set of the slots that were part of a move.
 local function make_moves(slots, target, can_hold)
-   for round = 0, MAX_ROUNDS do
+   local touched = {}
+   for _ = 0, MAX_ROUNDS do
       local moves = plan.list_moves(slots, target, can_hold)
       if #moves == 0 then
-         return round
+         return touched
       end
 
       local used = {}
@@ -101,6 +124,8 @@ local function make_moves(slots, target, can_hold)
          assert.is_nil(used[move.to])
          used[move.from] = true
          used[move.to] = true
+         touched[move.from] = true
+         touched[move.to] = true
          assert.is_true(can_hold(move.to.bag, move.from.item))
          assert.is_true(not move.to.item or can_hold(move.from.bag, move.to.item))
          move.from.item, move.to.item = move.to.item, move.from.item
@@ -109,31 +134,39 @@ local function make_moves(slots, target, can_hold)
    error("the moves never end")
 end
 
-describe("plan.build_target after a sort", function()
-   --- Check the target for sorted bags, and that the moves reach it.
-   -- @param case table: `bags` and `expected` contents, `locks` by bag and slot, and optionally `options` for
-   -- `build_slots` and `can_hold`.
+describe("plan.build_sorted_target", function()
+   --- Check the target, that the moves reach it, and that they never touch an item that was in its locked slot.
+   -- @param case table: `bags` and `expected` contents, `locks` by bag and slot, and the options of `build_bags` and
+   -- `build_slots`.
    local function check(case)
-      local slots = build_slots(case.bags, case.options)
-      local can_hold = case.can_hold or accept_all
-      local target = plan.build_target(slots, build_locks(case.locks), can_hold, true)
+      local slots = build_slots(case.bags, case)
+      local saved = build_locks(case.locks)
+      local bags = build_bags(case)
+      local target = plan.build_sorted_target(slots, saved, bags)
       assert.same(case.expected, describe_slots(slots, target))
 
-      make_moves(slots, target, can_hold)
+      local settled = {}
+      for _, slot in ipairs(slots) do
+         local bag_locks = saved[slot.bag] or {}
+         settled[slot] = slot.item ~= nil and slot.item.id == bag_locks[slot.slot]
+      end
+      for slot in pairs(make_moves(slots, target, bags.can_hold)) do
+         assert.is_false(settled[slot])
+      end
       assert.same(case.expected, describe_slots(slots))
    end
 
-   it("keeps the sorted order around a locked slot", function()
+   it("leaves a locked item where it is", function()
       check({
-         bags = { "abcde..." },
+         bags = { "ed.ac.b." },
          locks = { [0] = { [4] = "a" } },
          expected = { "bcdae..." },
       })
    end)
 
-   it("moves a locked item past the end of the sorted items", function()
+   it("puts a locked item in its slot if it is somewhere else", function()
       check({
-         bags = { "abcd", "e..." },
+         bags = { "dcba", "e..." },
          locks = { [1] = { [4] = "a" } },
          expected = { "bcde", "...a" },
       })
@@ -141,15 +174,15 @@ describe("plan.build_target after a sort", function()
 
    it("handles several locks and full bags", function()
       check({
-         bags = { "abcd", "efgh" },
+         bags = { "hgfe", "dcba" },
          locks = { [0] = { [1] = "h", [2] = "a" }, [1] = { [4] = "b" } },
          expected = { "hacd", "efgb" },
       })
    end)
 
-   it("ignores locks whose item is missing", function()
+   it("uses slots whose locked item is missing", function()
       check({
-         bags = { "abc." },
+         bags = { "cba." },
          locks = { [0] = { [1] = "z" } },
          expected = { "abc." },
       })
@@ -157,89 +190,94 @@ describe("plan.build_target after a sort", function()
 
    it("ignores locks on slots that no longer exist", function()
       check({
-         bags = { "abc." },
+         bags = { "cba." },
          locks = { [0] = { [9] = "a" } },
          expected = { "abc." },
       })
    end)
 
-   it("doesn't change bags that already match", function()
+   it("fills the last bag first when the game does", function()
       check({
-         bags = { "bcdae..." },
-         locks = { [0] = { [4] = "a" } },
-         expected = { "bcdae..." },
-      })
-   end)
-
-   it("keeps junk after the empty slots", function()
-      check({
-         bags = { "abc...yz" },
-         locks = { [0] = { [5] = "a" } },
-         expected = { "bc..a.yz" },
-      })
-   end)
-
-   it("follows the sort when it fills the last bag first", function()
-      check({
-         bags = { "....", "ef..", "abcd" },
+         bags = { "bf..", "edca" },
+         is_last_bag_first = true,
          locks = { [0] = { [1] = "b" } },
-         expected = { "b...", "f...", "acde" },
+         expected = { "bf..", "acde" },
       })
    end)
 
-   it("follows the sort when it fills the bags backwards", function()
+   it("fills bags meant for certain items with those first", function()
       check({
-         bags = { "....", "..fe", "dcba" },
-         locks = { [0] = { [1] = "b" } },
-         expected = { "b...", "...f", "edca" },
+         bags = { "yd.c", "a.x.", "eb.." },
+         groups = { [1] = "consumables" },
+         is_preferred = function(bag, item)
+            return bag == 1 and item.link > "w"
+         end,
+         locks = { [0] = { [4] = "c" } },
+         expected = { "abdc", "xy..", "e..." },
       })
    end)
 
-   it("doesn't mix groups of bags the game sorts separately", function()
+   it("puts what doesn't fit in the general bags in the other ones", function()
       check({
-         bags = { "abcd", "xy..", "e..." },
-         options = { groups = { [1] = "consumables" } },
+         bags = { "dcb", "a.x" },
+         groups = { [1] = "consumables" },
+         is_preferred = function(bag, item)
+            return bag == 1 and item.link == "x"
+         end,
          locks = { [0] = { [3] = "x" } },
-         expected = { "abxc", "y...", "de.." },
+         expected = { "abx", "cd." },
       })
    end)
 
-   it("moves an item to another group when a lock takes the last slot", function()
+   it("prefers general bags over the ones meant for other items", function()
       check({
-         bags = { "abcd", "xy.." },
-         options = { groups = { [1] = "consumables" } },
-         locks = { [0] = { [1] = "x" } },
-         expected = { "xabc", "yd.." },
+         bags = { "z...", "a...", "...." },
+         fixed = { [0] = true },
+         groups = { [1] = "consumables" },
+         locks = {},
+         expected = { "z...", "....", "a..." },
       })
    end)
 
-   it("leaves bags the sort skips in order", function()
+   it("leaves bags the player excluded alone", function()
       check({
-         bags = { "ab..", "z.yx" },
-         options = { fixed = { [1] = true } },
+         bags = { "ba..", "z.yx" },
+         fixed = { [1] = true },
          locks = { [1] = { [3] = "a" } },
          expected = { "by..", "z.ax" },
       })
    end)
 
+   it("uses an excluded bag when an item fits nowhere else", function()
+      check({
+         bags = { "ba", "z." },
+         fixed = { [1] = true },
+         locks = { [0] = { [1] = "z" } },
+         expected = { "za", "b." },
+      })
+   end)
+
    it("never puts items in bags that don't accept them", function()
       check({
-         bags = { "ABC.", "de" },
-         options = { groups = { [1] = "herbs" } },
+         bags = { "CBA.", "de" },
+         groups = { [1] = "herbs" },
          can_hold = accept_lowercase_in_bag_1,
+         is_preferred = function(bag, item)
+            return bag == 1 and accept_lowercase_in_bag_1(bag, item)
+         end,
          locks = { [0] = { [1] = "d" } },
          expected = { "dABC", "e." },
       })
    end)
 end)
 
-describe("plan.build_target without a sort", function()
+describe("plan.build_target", function()
    --- Check the target for bags in any order, and that the moves reach it.
    -- @param case table: `bags` and `expected` contents, `locks` by bag and slot, and optionally `can_hold`.
    local function check(case)
       local slots = build_slots(case.bags)
       local can_hold = case.can_hold or accept_all
-      local target = plan.build_target(slots, build_locks(case.locks), can_hold, false)
+      local target = plan.build_target(slots, build_locks(case.locks), can_hold)
       make_moves(slots, target, can_hold)
       assert.same(case.expected, describe_slots(slots))
    end
@@ -293,7 +331,7 @@ end)
 describe("plan.list_moves", function()
    it("leaves busy items alone", function()
       local slots = build_slots({ "ab" })
-      local target = plan.build_target(slots, build_locks({ [0] = { [1] = "b" } }), accept_all, false)
+      local target = plan.build_target(slots, build_locks({ [0] = { [1] = "b" } }), accept_all)
       slots[2].is_busy = true
 
       assert.equal(0, #plan.list_moves(slots, target, accept_all))
@@ -314,6 +352,56 @@ describe("plan.list_moves", function()
    end)
 end)
 
+describe("plan.list_merges", function()
+   local FULL_STACK = 20
+
+   --- Get the size of a full stack.
+   -- @return number: Always the same.
+   local function get_max_count()
+      return FULL_STACK
+   end
+
+   --- Build one bag of stacks of the same item.
+   -- @param counts table: List of stack sizes.
+   -- @return table: List of slots.
+   local function build_stacks(counts)
+      local slots = build_slots({ ("p"):rep(#counts) })
+      for index, count in ipairs(counts) do
+         slots[index].item.count = count
+      end
+      return slots
+   end
+
+   it("combines stacks that have room left", function()
+      local slots = build_stacks({ 5, FULL_STACK, 3, 2, 1 })
+      local moves, open_count = plan.list_merges(slots, {}, get_max_count)
+
+      assert.equal(4, open_count)
+      assert.same({ { from = slots[5], to = slots[1] }, { from = slots[4], to = slots[3] } }, moves)
+   end)
+
+   it("fills up a locked stack and never takes from it", function()
+      local slots = build_stacks({ 5, 3, 2 })
+      local moves = plan.list_merges(slots, build_locks({ [0] = { [3] = "p" } }), get_max_count)
+
+      assert.same({ { from = slots[2], to = slots[3] } }, moves)
+   end)
+
+   it("keeps two locked stacks apart", function()
+      local slots = build_stacks({ 5, 3 })
+      local saved = build_locks({ [0] = { [1] = "p", [2] = "p" } })
+      assert.equal(0, #plan.list_merges(slots, saved, get_max_count))
+   end)
+
+   it("skips different items, busy items, and excluded bags", function()
+      local slots = build_stacks({ 5, 3, 2, 1 })
+      slots[2].item.link = "other"
+      slots[3].is_busy = true
+      slots[4].is_fixed = true
+      assert.equal(0, #plan.list_merges(slots, {}, get_max_count))
+   end)
+end)
+
 describe("plan with random bags", function()
    local CASES = 500
    local SEED = 20261223
@@ -322,7 +410,7 @@ describe("plan with random bags", function()
    local MAX_LOCKS = 6
    local FIRST_LETTER = ("A"):byte()
 
-   --- Build sorted bags with a random number of items.
+   --- Build bags with a random number of items in random slots.
    -- @return table, number: List of strings, one per bag, and the number of items.
    local function build_random_bags()
       local sizes = {}
@@ -339,6 +427,10 @@ describe("plan with random bags", function()
          if position <= item_count then
             text[position] = string.char(FIRST_LETTER + position - 1)
          end
+      end
+      for position = total, 2, -1 do
+         local other = math.random(position)
+         text[position], text[other] = text[other], text[position]
       end
 
       local contents = {}
@@ -369,14 +461,23 @@ describe("plan with random bags", function()
       return saved
    end
 
-   it("puts every locked item in place and keeps the rest in order", function()
+   it("sorts around the locked slots without touching the items in them", function()
       math.randomseed(SEED)
       for _ = 1, CASES do
          local contents, item_count = build_random_bags()
          local slots = build_slots(contents)
          local saved = build_random_locks(slots, item_count)
 
-         make_moves(slots, plan.build_target(slots, saved, accept_all, true), accept_all)
+         local settled = {}
+         for _, slot in ipairs(slots) do
+            local bag_locks = saved[slot.bag] or {}
+            settled[slot] = slot.item ~= nil and slot.item.id == bag_locks[slot.slot]
+         end
+
+         local target = plan.build_sorted_target(slots, saved, build_bags({}))
+         for slot in pairs(make_moves(slots, target, accept_all)) do
+            assert.is_false(settled[slot])
+         end
 
          local seen = 0
          local previous_id = 0

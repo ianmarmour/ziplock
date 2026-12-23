@@ -1,4 +1,5 @@
---- Moves items to their locked slots over several updates, waiting for the game to confirm each round of moves.
+--- Sorts the bags around the locked slots, and brings locked items back to their slots.
+-- This takes several rounds of moves, and the game has to confirm each one before the next.
 -- @module mover
 local _, ziplock = ...
 local locks = ziplock.locks
@@ -7,19 +8,18 @@ local plan = ziplock.plan
 local mover = {}
 ziplock.mover = mover
 
--- Seconds to wait for the first bag change after the game's sort starts. It never comes if the bags were in order.
-local SORT_WAIT = 1.5
--- Seconds to wait for the first bag change after moving items.
+-- Seconds to wait for the first bag change after items start moving.
 local MOVE_WAIT = 1
--- Seconds without bag changes before the game's sort counts as done. Its order is lost if items move too early.
-local SORT_QUIET_WAIT = 0.3
 -- Seconds without bag changes before a round of moves counts as done, and between checks for busy items.
 local MOVE_QUIET_WAIT = 0.1
 -- Extra seconds to wait for busy items. Some stay busy, such as those attached to a letter.
 local BUSY_WAIT = 2
 
 local MODE_IDLE = "idle"
+-- Bringing locked items back to their slots.
 local MODE_LOCKS = "locks"
+-- Combining stacks, which is the first part of a sort.
+local MODE_STACKS = "stacks"
 local MODE_SORT = "sort"
 
 local Mover = {}
@@ -59,7 +59,7 @@ end
 function Mover:set_mode(mode)
    self.mode = mode
    self.sort_target = nil
-   self.last_misplaced = math.huge
+   self.last_remaining = math.huge
 end
 
 --- Put off the next step.
@@ -76,14 +76,20 @@ function Mover:is_active()
    return self.mode ~= MODE_IDLE
 end
 
---- Start arranging the bags around the locked slots. Call this when the game's sort starts.
+--- Start sorting the bags around the locked slots.
 -- @param now number: Current time in seconds.
 function Mover:start_sort(now)
-   if locks.is_empty(self.saved) then
-      return
+   self:set_mode(MODE_STACKS)
+   self:wait(now, 0)
+end
+
+--- Sort the bags again after the game's own sort, which moves the locked items too. Call this when it starts.
+-- @param now number: Current time in seconds.
+function Mover:follow_game_sort(now)
+   if not locks.is_empty(self.saved) then
+      self:start_sort(now)
+      self:wait(now, MOVE_WAIT)
    end
-   self:set_mode(MODE_SORT)
-   self:wait(now, SORT_WAIT)
 end
 
 --- Start moving items back to their locked slots, if any are out of place. Call this whenever the bags change.
@@ -99,30 +105,21 @@ end
 --- Report that the contents of a bag changed.
 -- @param now number: Current time in seconds.
 function Mover:handle_change(now)
-   if not self:is_active() then
-      return
-   end
-
-   if self.mode == MODE_SORT and not self.sort_target then
-      self:wait(now, SORT_QUIET_WAIT)
-   else
+   if self:is_active() then
       self:wait(now, MOVE_QUIET_WAIT)
    end
 end
 
---- Get the item that belongs in every slot.
+--- Plan the next round of moves.
 -- @param slots table: List of slots.
--- @return table: Result of `plan.build_target`.
-function Mover:get_target(slots)
-   if self.mode ~= MODE_SORT then
-      return plan.build_target(slots, self.saved, self.bags.can_hold, false)
+-- @return table, number: List of moves, and a number that goes down with every round that succeeds.
+function Mover:plan_round(slots)
+   if self.mode == MODE_STACKS then
+      return plan.list_merges(slots, self.saved, self.bags.get_max_count)
    end
 
-   -- The game's order is only intact before the first move, so a sort keeps one target throughout.
-   if not self.sort_target then
-      self.sort_target = plan.build_target(slots, self.saved, self.bags.can_hold, true)
-   end
-   return self.sort_target
+   local target = self.sort_target or plan.build_target(slots, self.saved, self.bags.can_hold)
+   return plan.list_moves(slots, target, self.bags.can_hold)
 end
 
 --- Make the next round of moves once the bags have settled. Call this on every frame while the mover is active.
@@ -138,23 +135,29 @@ function Mover:step(now)
       return
    end
 
-   local moves, misplaced = plan.list_moves(slots, self:get_target(slots), self.bags.can_hold)
-   -- Every round puts more items in place, unless the game refused the moves. Repeating them won't help then.
-   if #moves == 0 or misplaced >= self.last_misplaced then
-      self:finish()
+   local moves, remaining = self:plan_round(slots)
+   -- When a round changed nothing, the game refused its moves. Repeating them won't help.
+   if #moves == 0 or remaining >= self.last_remaining then
+      self:finish(slots)
       return
    end
 
-   self.last_misplaced = misplaced
+   self.last_remaining = remaining
    for _, move in ipairs(moves) do
       self.bags.move(move.from, move.to)
    end
    self:wait(now, MOVE_WAIT)
 end
 
---- End the current work. A sort can leave items out of place if the locks or the bags changed since it started.
-function Mover:finish()
-   if self.mode == MODE_SORT and self.bags.has_stray_item(self.saved) then
+--- End the current work, and start what comes after it.
+-- @param slots table: List of slots.
+function Mover:finish(slots)
+   if self.mode == MODE_STACKS then
+      self:set_mode(MODE_SORT)
+      -- One target lasts the whole sort. The moves start in the next frame, to keep this one short.
+      self.sort_target = plan.build_sorted_target(slots, self.saved, self.bags)
+   -- A sort leaves locked items out of place if the locks or the bags changed since it started.
+   elseif self.mode == MODE_SORT and self.bags.has_stray_item(self.saved) then
       self:set_mode(MODE_LOCKS)
    else
       self:set_mode(MODE_IDLE)
