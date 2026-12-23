@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Ziplock
+## Notes: Locks items to exact bag slots and keeps them there when you clean up your bags.
+## Author: Ian Armour
+## Version: 0.1.0
+## IconTexture: Interface\Icons\INV_Misc_Bag_08
+## SavedVariablesPerCharacter: ZiplockLocks
+
+locks.lua
+plan.lua
+bags.lua
+mover.lua
+buttons.lua
+menu.lua
+ziplock.lua
