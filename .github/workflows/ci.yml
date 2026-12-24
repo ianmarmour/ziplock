@@ -8,9 +8,10 @@ on:
 permissions:
   contents: read
 
+# Runs on main wait for each other, so that every merge gets its own release and version.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   STYLUA_VERSION: 2.7.0
@@ -23,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The version comes from the last tag.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
@@ -103,3 +106,100 @@ jobs:
           git add coverage.svg
           git commit --quiet --message "Update coverage badge"
           git push --force "https://github.com/$GITHUB_REPOSITORY.git" badges
+
+  # Releases the zip file that passed the checks, with notes taken from the merged pull requests.
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [release, integ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ziplock
+          path: dist
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$(git tag --points-at HEAD)" ]; then
+            echo "This commit is already released."
+            exit 0
+          fi
+
+          # Covers every change since the last release, including those of merges that failed CI.
+          last_tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          mkdir changes
+          files=()
+          for commit in $(git rev-list --reverse --min-parents=1 "${last_tag:+$last_tag..}HEAD"); do
+            number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
+              --jq 'map(select(.merged_at and .base.ref == "main"))[0].number // empty')
+            file="changes/${number:-$commit}.md"
+            if [ -e "$file" ]; then
+              continue
+            elif [ -n "$number" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.title, "", .body // ""' > "$file"
+            else
+              git log -1 --format=%s "$commit" > "$file"
+            fi
+            files+=("$file")
+          done
+          lua5.1 scripts/release_notes.lua "${files[@]}" > notes.md
+          cat notes.md
+
+          zip=$(echo dist/ziplock-*.zip)
+          version=$(basename "${zip#dist/ziplock-}" .zip)
+          gh release create "v$version" "$zip" --target "$GITHUB_SHA" --title "Ziplock $version" --notes-file notes.md
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  # Uploads the release to CurseForge, once the repository has a CURSEFORGE_PROJECT_ID variable. A separate job, so it
+  # can run again without making another release.
+  curseforge:
+    if: needs.publish.outputs.tag && vars.CURSEFORGE_PROJECT_ID
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      API: https://wow.curseforge.com/api
+      TAG: ${{ needs.publish.outputs.tag }}
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --pattern '*.zip' --output ziplock.zip
+          gh release view "$TAG" --json body --jq .body > notes.md
+      - env:
+          CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+          PROJECT_ID: ${{ vars.CURSEFORGE_PROJECT_ID }}
+        run: |
+          # Interface 16001 is version 1.60.1 of the game.
+          interface=$(unzip -p ziplock.zip ziplock/ziplock.toc | sed -n 's/^## Interface: //p')
+          game_version="$((interface / 10000)).$((interface / 100 % 100)).$((interface % 100))"
+          curl --fail-with-body --silent --show-error --output versions.json \
+            --header "X-Api-Token: $CURSEFORGE_API_TOKEN" "$API/game/versions" || { cat versions.json; exit 1; }
+          game_versions=$(jq --compact-output --arg name "$game_version" 'map(select(.name == $name).id)' versions.json)
+          if [ "$game_versions" = "[]" ]; then
+            echo "CurseForge doesn't list version $game_version of the game." >&2
+            exit 1
+          fi
+
+          jq --null-input --arg name "Ziplock ${TAG#v}" --argjson versions "$game_versions" --rawfile notes notes.md \
+            '{displayName: $name, gameVersions: $versions, releaseType: "release", changelog: $notes, changelogType: "markdown"}' \
+            > metadata.json
+          curl --fail-with-body --silent --show-error --output response.json \
+            --header "X-Api-Token: $CURSEFORGE_API_TOKEN" \
+            --form "metadata=<metadata.json" --form "file=@ziplock.zip;filename=ziplock-${TAG#v}.zip" \
+            "$API/projects/$PROJECT_ID/upload-file" || { cat response.json; exit 1; }
+          # A redirect to the login page also counts as success for curl.
+          jq --exit-status .id response.json

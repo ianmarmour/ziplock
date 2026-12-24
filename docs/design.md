@@ -203,7 +203,7 @@ Addons run without file or operating system libraries [[8]](#citations), and Zip
 - **Taint** could block the player from using items. Ziplock uses the hooks the game provides for addons, `hooksecurefunc` and `HookScript`, and writes nothing to the game's tables. The one script it replaces belongs to the Clean Up Bags button, which starts nothing but the sort [[9]](#citations). It avoids `ContainerFrameUtil_EnumerateContainerFrames`, which caches its result on the first call [[10]](#citations) and would carry the taint into the game's code.
 - **Item loss**: Ziplock never calls a function that uses, sells, or deletes an item. It only swaps slots.
 
-Development dependencies and GitHub Actions are pinned. The CI token is read-only, except in the job that publishes the coverage badge.
+Development dependencies and GitHub Actions are pinned. The CI token is read-only, except in the jobs that publish the coverage badge and the release. Only the job that uploads a release to CurseForge can read the API token for it, which is a repository secret.
 
 ## Testing
 
@@ -236,7 +236,7 @@ Ziplock sends no telemetry. The client measures each addon itself [[11]](#citati
 
 ## Open Questions
 
-- How long does a sort take in the real client? A test there on 2026-12-24 confirmed that locked items stay in place, but came before the current rounds of moves. Time a sort of full bags before the first release, with separate and combined bags, and use items afterwards.
+- How long does a sort take in the real client? A test there on 2026-12-24 confirmed that locked items stay in place, but came before the current rounds of moves. Time a sort of full bags in the game, with separate and combined bags, and use items afterwards.
 - How close is the order to the game's? Compare the bags after a sort without locks and one with a lock, and adjust the list of classes in `bags`.
 - Which items does the game count as each item type? The names of the types are known, but not the exact items. Ziplock uses the item's class, counts gray items as junk only, and counts crafting reagents as reagents as well.
 - Which stack should a lock use when there are several? Ziplock keeps the one already in the slot, and otherwise takes the first it finds. The fullest stack is an alternative.
