@@ -17,17 +17,13 @@ locking items to exact bag slots.
 
 ![The middle click menu in the backpack, with one option to lock or unlock an item](docs/images/menu.png)
 
-- Put an item in the slot you want, middle click it, and pick **Lock**. Locked slots show a padlock.
-- Middle click a locked slot and pick **Unlock** to remove the lock. Do this first when you want to move the item to
-  another slot.
-- The game's Clean Up Bags button sorts the other items around the locked ones, which stay where they are. Ziplock does
-  this sort itself, in an order close to the game's. Without locks, the game sorts your bags as before.
-- A locked item goes back to its slot whenever it ends up somewhere else in your bags. During combat, Ziplock waits until
-  the fight is over.
-- While a locked item isn't in your bags, its slot works like any other.
+- Middle click an item and pick **Lock** to keep it in that slot. Locked slots show a padlock.
+- To unlock it, middle click it again and pick **Unlock**. Do this before moving it to a new slot.
+- Clean Up Bags sorts everything else around your locked items.
+- If a locked item ends up in another slot, it goes back on its own. In combat, it waits until the fight is over.
+- When a locked item isn't in your bags, other items can use its slot.
 
-Locks are saved for each character. They apply to an item, not to one copy of it, so a new stack of the same potion takes
-the place of the old one.
+Locks are saved per character. If you use up a locked potion and get more, the new stack goes in the same slot.
 
 See the [design document](docs/design.md) for how it works.
 
