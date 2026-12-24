@@ -94,7 +94,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh auth setup-git
-          git init --quiet --initial-branch badges badges
+          # GitHub only accepts SHA-1 repositories, and newer versions of git default to SHA-256.
+          git init --quiet --object-format=sha1 --initial-branch badges badges
           cp reports/coverage.svg badges
           cd badges
           git config user.name "github-actions[bot]"
