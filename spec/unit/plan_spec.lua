@@ -69,6 +69,19 @@ local function build_locks(letters)
    return saved
 end
 
+--- Find the slots that hold the item they are locked to.
+-- @param slots table: List of slots.
+-- @param saved table: Locks by bag and slot.
+-- @return table: true for each of those slots, and false for the others.
+local function find_settled(slots, saved)
+   local settled = {}
+   for _, slot in ipairs(slots) do
+      local bag_locks = saved[slot.bag] or {}
+      settled[slot] = slot.item ~= nil and slot.item.id == bag_locks[slot.slot]
+   end
+   return settled
+end
+
 --- Accept every item in every bag.
 -- @return boolean: Always true.
 local function accept_all()
@@ -83,19 +96,20 @@ local function accept_lowercase_in_bag_1(bag, item)
    return bag ~= 1 or item.link:match("%l") ~= nil
 end
 
---- Prefer no bag for any item.
+--- Match no bag with any item.
 -- @return boolean: Always false.
-local function prefer_none()
+local function match_none()
    return false
 end
 
 --- Build a stand-in for the `bags` module that sorts items by their letter.
--- @param options table: Optionally `can_hold`, `is_preferred`, and `is_last_bag_first`.
+-- @param options table: Optionally `can_hold`, `is_made_for`, `is_assigned_to`, and `is_last_bag_first`.
 -- @return table: The stand-in.
 local function build_bags(options)
    return {
       can_hold = options.can_hold or accept_all,
-      is_preferred = options.is_preferred or prefer_none,
+      is_made_for = options.is_made_for or match_none,
+      is_assigned_to = options.is_assigned_to or match_none,
       is_backpack_first = function()
          return not options.is_last_bag_first
       end,
@@ -145,11 +159,7 @@ describe("plan.build_sorted_target", function()
       local target = plan.build_sorted_target(slots, saved, bags)
       assert.same(case.expected, describe_slots(slots, target))
 
-      local settled = {}
-      for _, slot in ipairs(slots) do
-         local bag_locks = saved[slot.bag] or {}
-         settled[slot] = slot.item ~= nil and slot.item.id == bag_locks[slot.slot]
-      end
+      local settled = find_settled(slots, saved)
       for slot in pairs(make_moves(slots, target, bags.can_hold)) do
          assert.is_false(settled[slot])
       end
@@ -209,7 +219,7 @@ describe("plan.build_sorted_target", function()
       check({
          bags = { "yd.c", "a.x.", "eb.." },
          groups = { [1] = "consumables" },
-         is_preferred = function(bag, item)
+         is_assigned_to = function(bag, item)
             return bag == 1 and item.link > "w"
          end,
          locks = { [0] = { [4] = "c" } },
@@ -221,7 +231,7 @@ describe("plan.build_sorted_target", function()
       check({
          bags = { "dcb", "a.x" },
          groups = { [1] = "consumables" },
-         is_preferred = function(bag, item)
+         is_assigned_to = function(bag, item)
             return bag == 1 and item.link == "x"
          end,
          locks = { [0] = { [3] = "x" } },
@@ -262,7 +272,7 @@ describe("plan.build_sorted_target", function()
          bags = { "CBA.", "de" },
          groups = { [1] = "herbs" },
          can_hold = accept_lowercase_in_bag_1,
-         is_preferred = function(bag, item)
+         is_made_for = function(bag, item)
             return bag == 1 and accept_lowercase_in_bag_1(bag, item)
          end,
          locks = { [0] = { [1] = "d" } },
@@ -468,12 +478,7 @@ describe("plan with random bags", function()
          local slots = build_slots(contents)
          local saved = build_random_locks(slots, item_count)
 
-         local settled = {}
-         for _, slot in ipairs(slots) do
-            local bag_locks = saved[slot.bag] or {}
-            settled[slot] = slot.item ~= nil and slot.item.id == bag_locks[slot.slot]
-         end
-
+         local settled = find_settled(slots, saved)
          local target = plan.build_sorted_target(slots, saved, build_bags({}))
          for slot in pairs(make_moves(slots, target, accept_all)) do
             assert.is_false(settled[slot])

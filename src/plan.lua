@@ -243,13 +243,13 @@ function plan.build_sorted_target(slots, saved, bags)
    end
    table.sort(entries, is_sorted_before)
 
-   -- Bags meant for certain items get those first. What doesn't fit there, or belongs nowhere, fills up the rest.
+   -- Bags that only accept certain items get those first, and then the bags the player assigned an item type to. What
+   -- doesn't fit there, or belongs nowhere, fills up the rest.
    local groups = list_groups(slots, sources, bags.is_backpack_first())
-   for _, group in ipairs(groups) do
-      entries = fill_group(group, entries, target, bags.is_preferred)
-   end
-   for _, group in ipairs(groups) do
-      entries = fill_group(group, entries, target, bags.can_hold)
+   for _, is_taken in ipairs({ bags.is_made_for, bags.is_assigned_to, bags.can_hold }) do
+      for _, group in ipairs(groups) do
+         entries = fill_group(group, entries, target, is_taken)
+      end
    end
 
    place_homeless(slots, target, entries, bags.can_hold)

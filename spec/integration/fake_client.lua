@@ -25,7 +25,7 @@ Client.__index = Client
 
 --- Create a client and install its functions as globals.
 -- @param options table: `items` for each letter with an `id`, a `name`, a `max_count`, and optionally `is_reagent`,
--- `quality`, and `class_id`, and `sizes` with the number of slots by bag index.
+-- `quality`, `class_id`, and `family`, and `sizes` with the number of slots by bag index.
 -- @return table: The client.
 function fake_client.new(options)
    local client = setmetatable({
@@ -41,6 +41,7 @@ function fake_client.new(options)
       frames = {},
       ignored_bags = {},
       bag_filters = {},
+      bag_families = {},
       picked_up = {},
       sorts = 0,
       is_backpack_first = true,
@@ -146,7 +147,12 @@ end
 -- @param stack table or nil: Stack to check.
 -- @return boolean: true when the stack can go in the bag.
 function Client:is_accepted(bag, stack)
-   return bag ~= REAGENT_BAG or stack == nil or self.items_by_id[stack.id].is_reagent == true
+   if not stack then
+      return true
+   end
+   local item = self.items_by_id[stack.id]
+   local family = self.bag_families[bag]
+   return (bag ~= REAGENT_BAG or item.is_reagent == true) and (not family or item.family == family)
 end
 
 --- Swap two slots, or fill up a stack of the same item.
@@ -279,8 +285,8 @@ function Client:install_items()
       GetContainerNumSlots = function(bag)
          return self.sizes[bag] or 0
       end,
-      GetContainerNumFreeSlots = function()
-         return 0, 0
+      GetContainerNumFreeSlots = function(bag)
+         return 0, self.bag_families[bag] or 0
       end,
       GetBackpackAutosortDisabled = function()
          return self.ignored_bags[0] == true
@@ -289,7 +295,7 @@ function Client:install_items()
          if flag == Enum.BagSlotFlags.DisableAutoSort then
             return self.ignored_bags[bag] == true
          end
-         return self.bag_filters[bag] == flag
+         return self.bag_filters[bag] ~= nil and self.bag_filters[bag][flag] == true
       end,
       GetSortBagsRightToLeft = function()
          return self.is_backpack_first
@@ -335,11 +341,20 @@ function Client:install_items()
       GetItemInventoryTypeByID = function()
          return 0
       end,
+      GetItemFamily = function(item_id)
+         return self.items_by_id[item_id].family or 0
+      end,
       GetItemMaxStackSizeByID = function(item_id)
          return self.items_by_id[item_id].max_count
       end,
    }
 
+   -- The items and bags in the tests have at most one family.
+   _G.bit = {
+      band = function(left, right)
+         return left == right and left or 0
+      end,
+   }
    _G.ClearCursor = function()
       self:clear_cursor()
    end

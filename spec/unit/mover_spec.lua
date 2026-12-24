@@ -49,11 +49,12 @@ local function build_bags()
       return item.link
    end
 
-   --- Prefer no bag for any item.
+   --- Match no bag with any item.
    -- @return boolean: Always false.
-   function bags.is_preferred()
+   function bags.is_made_for()
       return false
    end
+   bags.is_assigned_to = bags.is_made_for
 
    --- Fill the backpack first.
    -- @return boolean: Always true.
