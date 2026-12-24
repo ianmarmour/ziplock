@@ -79,13 +79,13 @@ The frontend adds a padlock and a menu to the game's bag windows.
 
 A 14 px padlock is drawn in the bottom left corner of a locked slot, away from the stack count. Its texture is created the first time a button shows a locked slot.
 
-![Mockup of a sort, with a stack of potions locked to slot 11 that stays in place](images/sort.png)
+![A backpack before and after a sort, with a stack of potions locked to slot 11 that stays in place](images/sort.png)
 
 #### Menu
 
 The menu uses the game's own menu system. Its title is the name of the item, and its option is **Lock** or **Unlock**. If a locked slot holds another item while its own is missing, the title names the locked one. To move a lock, the player unlocks the item, moves it, and locks it again.
 
-![Mockup of the menu for a Hearthstone, before and after locking it](images/menu.png)
+![The menu for a Hearthstone, before and after locking it](images/menu.png)
 
 The game's click handler uses an item on any click that isn't a left click [[4]](#citations). Middle clicks are therefore read from the `OnMouseUp` script and never registered as clicks.
 
