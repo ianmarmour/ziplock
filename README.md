@@ -42,9 +42,10 @@ To work on the addon, you also need:
 
 ## Installation Guide
 
-1. Download the zip file of the [latest release](https://github.com/ianmarmour/ziplock/releases/latest).
-2. Extract it into `World of Warcraft/_forever_/Interface/AddOns`.
-3. Restart the game, or type `/reload` if it is running.
+1. Install Ziplock with the CurseForge app, or download the zip file of the
+   [latest release](https://github.com/ianmarmour/ziplock/releases/latest) and extract it into
+   `World of Warcraft/_forever_/Interface/AddOns`.
+2. Restart the game, or type `/reload` if it is running.
 
 To build the zip file yourself, run `make deps` and then `make release`. Targets for development:
 
