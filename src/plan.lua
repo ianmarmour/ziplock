@@ -1,4 +1,4 @@
---- Decides where items belong and which moves get them there.
+--- Decides where items belong.
 -- Slots are a list in bag and slot order. Each one has a `bag`, a `slot`, a `group` naming the bags that are sorted
 -- together, `is_fixed` when the player excluded the bag from sorting, `is_busy` while the game is moving the item, and
 -- an `item` when it isn't empty. Each item has an `id`, a `link`, and a `count`.
@@ -20,22 +20,6 @@ local EMPTY = {}
 -- @return table: The item, or EMPTY.
 local function get_item(slot)
    return slot.item or EMPTY
-end
-
---- Check whether two stacks are interchangeable.
--- @param item table: Item, or EMPTY.
--- @param other table: Item, or EMPTY.
--- @return boolean: true when it makes no difference which stack is in a slot.
-local function is_same_stack(item, other)
-   return item.link == other.link and item.count == other.count
-end
-
---- Check whether a slot holds the item it is locked to.
--- @param slot table: Slot to check.
--- @param saved table: Locks by bag and slot.
--- @return boolean: true when the stack has to stay in the slot.
-local function is_locked_in_place(slot, saved)
-   return slot.item ~= nil and slot.item.id == locks.get(saved, slot.bag, slot.slot)
 end
 
 --- Find the first slot holding an item that isn't taken by another lock.
@@ -63,7 +47,7 @@ function plan.find_sources(slots, saved)
 
    -- Stacks already in place are matched first, so they never move to satisfy another lock.
    for index, slot in ipairs(slots) do
-      if is_locked_in_place(slot, saved) then
+      if locks.is_settled(saved, slot) then
          sources[index] = index
          claimed[index] = true
       end
@@ -254,93 +238,6 @@ function plan.build_sorted_target(slots, saved, bags)
 
    place_homeless(slots, target, entries, bags.can_hold)
    return target
-end
-
---- Find the stacks that have room left.
--- @param slots table: List of slots.
--- @param saved table: Locks by bag and slot.
--- @param get_max_count function: Takes an item, and returns the size of a full stack.
--- @return table, number: Lists of slots by item link, with locked stacks first, and the number of stacks.
-local function find_open_stacks(slots, saved, get_max_count)
-   local stacks_by_link = {}
-   local count = 0
-   for _, slot in ipairs(slots) do
-      local item = slot.item
-      local is_usable = item and not slot.is_fixed and not slot.is_busy
-      if is_usable and item.count < get_max_count(item) then
-         local stacks = stacks_by_link[item.link] or {}
-         stacks_by_link[item.link] = stacks
-         table.insert(stacks, is_locked_in_place(slot, saved) and 1 or #stacks + 1, slot)
-         count = count + 1
-      end
-   end
-   return stacks_by_link, count
-end
-
---- List the moves that combine stacks. A stack in a slot locked to it stays there, and is filled up first.
--- No slot is used twice, so the moves can all be made at once. Repeat with fresh slots until the list is empty.
--- @param slots table: List of slots.
--- @param saved table: Locks by bag and slot.
--- @param get_max_count function: Takes an item, and returns the size of a full stack.
--- @return table, number: List of moves, each with the slots to move `from` and `to`, and the number of stacks that have
--- room left.
-function plan.list_merges(slots, saved, get_max_count)
-   local stacks_by_link, count = find_open_stacks(slots, saved, get_max_count)
-   local moves = {}
-   for _, stacks in pairs(stacks_by_link) do
-      while #stacks > 1 and not is_locked_in_place(stacks[#stacks], saved) do
-         table.insert(moves, { from = table.remove(stacks), to = table.remove(stacks, 1) })
-      end
-   end
-   return moves, count
-end
-
---- Build the move that puts a stack in a slot.
--- Dropping a small stack on a bigger one of the same item is unreliable, so those moves go the other way around.
--- @param source table: Slot holding the stack.
--- @param slot table: Slot the stack belongs in.
--- @return table: The slots to move `from` and `to`.
-local function make_move(source, slot)
-   local is_same_item = slot.item and slot.item.id == source.item.id
-   if is_same_item and slot.item.count > source.item.count then
-      return { from = slot, to = source }
-   end
-   return { from = source, to = slot }
-end
-
---- List the moves that bring the slots closer to a target.
--- No slot is used twice, so the moves can all be made at once. Repeat with fresh slots until the list is empty.
--- @param slots table: List of slots.
--- @param target table: Result of `plan.build_target`.
--- @param can_hold function: Takes a bag index and an item, and returns whether the bag accepts it.
--- @return table, number: List of moves, each with the slots to move `from` and `to`, and the number of slots that don't
--- match the target yet.
-function plan.list_moves(slots, target, can_hold)
-   local movable = {}
-   local misplaced = 0
-   for index, slot in ipairs(slots) do
-      local is_misplaced = not is_same_stack(get_item(slot), target[index])
-      movable[index] = is_misplaced and not slot.is_busy
-      if is_misplaced then
-         misplaced = misplaced + 1
-      end
-   end
-
-   local moves = {}
-   for index, slot in ipairs(slots) do
-      if movable[index] and target[index] ~= EMPTY then
-         for source_index, source in ipairs(slots) do
-            local is_match = movable[source_index] and is_same_stack(get_item(source), target[index])
-            if is_match and (not slot.item or can_hold(source.bag, slot.item)) then
-               table.insert(moves, make_move(source, slot))
-               movable[index] = false
-               movable[source_index] = false
-               break
-            end
-         end
-      end
-   end
-   return moves, misplaced
 end
 
 return plan

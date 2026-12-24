@@ -49,6 +49,14 @@ function locks.clear(saved, bag, slot)
    end
 end
 
+--- Check whether a slot holds the item it is locked to.
+-- @param saved table: Locks by bag and slot.
+-- @param slot table: Slot to check, as described in the `plan` module.
+-- @return boolean: true when the item has to stay in the slot.
+function locks.is_settled(saved, slot)
+   return slot.item ~= nil and slot.item.id == locks.get(saved, slot.bag, slot.slot)
+end
+
 --- Check whether there are no locks at all.
 -- @param saved table: Locks by bag and slot.
 -- @return boolean: true when no slot is locked.

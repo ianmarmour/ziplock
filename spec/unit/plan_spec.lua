@@ -1,100 +1,10 @@
---- Tests the planning of item positions and moves.
--- Bags are written as strings with one letter per slot, where "." is an empty slot.
+--- Tests the planning of item positions.
+local bag_text = require("spec.unit.bag_text")
 local loader = require("spec.loader")
 
-local plan = loader.load_modules({ "locks", "plan" }).plan
-
-local MAX_ROUNDS = 30
-
---- Build a list of slots from strings.
--- @param contents table: List of strings, one per bag, starting with bag 0.
--- @param options table or nil: `groups` with the group name by bag index, and `fixed` with a set of bag indexes.
--- @return table: List of slots.
-local function build_slots(contents, options)
-   local groups = options and options.groups or {}
-   local fixed = options and options.fixed or {}
-   local slots = {}
-   for bag_position, text in ipairs(contents) do
-      local bag = bag_position - 1
-      for slot = 1, #text do
-         local letter = text:sub(slot, slot)
-         local item
-         if letter ~= "." then
-            item = { id = letter:byte(), link = letter, count = 1 }
-         end
-         table.insert(slots, {
-            bag = bag,
-            slot = slot,
-            group = groups[bag] or plan.GENERAL_GROUP,
-            is_fixed = fixed[bag] == true,
-            is_busy = false,
-            item = item,
-         })
-      end
-   end
-   return slots
-end
-
---- Write a list of slots as strings.
--- @param slots table: List of slots.
--- @param target table or nil: Item for each slot, to write instead of the slots' own items.
--- @return table: List of strings, one per bag.
-local function describe_slots(slots, target)
-   local contents = {}
-   for index, slot in ipairs(slots) do
-      local item = slot.item
-      if target then
-         item = target[index]
-      end
-      local letter = "."
-      if item and item.id then
-         letter = item.link
-      end
-      contents[slot.bag + 1] = (contents[slot.bag + 1] or "") .. letter
-   end
-   return contents
-end
-
---- Build locks from letters.
--- @param letters table: Letter of the locked item, by bag and slot.
--- @return table: Locks by bag and slot.
-local function build_locks(letters)
-   local saved = {}
-   for bag, bag_letters in pairs(letters) do
-      saved[bag] = {}
-      for slot, letter in pairs(bag_letters) do
-         saved[bag][slot] = letter:byte()
-      end
-   end
-   return saved
-end
-
---- Find the slots that hold the item they are locked to.
--- @param slots table: List of slots.
--- @param saved table: Locks by bag and slot.
--- @return table: true for each of those slots, and false for the others.
-local function find_settled(slots, saved)
-   local settled = {}
-   for _, slot in ipairs(slots) do
-      local bag_locks = saved[slot.bag] or {}
-      settled[slot] = slot.item ~= nil and slot.item.id == bag_locks[slot.slot]
-   end
-   return settled
-end
-
---- Accept every item in every bag.
--- @return boolean: Always true.
-local function accept_all()
-   return true
-end
-
---- Accept only lowercase items in bag 1, as if it were a specialized bag.
--- @param bag number: Bag index.
--- @param item table: Item to check.
--- @return boolean: true when the item can go in the bag.
-local function accept_lowercase_in_bag_1(bag, item)
-   return bag ~= 1 or item.link:match("%l") ~= nil
-end
+local modules = loader.load_modules({ "locks", "plan", "moves" })
+local list_swaps = modules.moves.list_swaps
+local plan = modules.plan
 
 --- Match no bag with any item.
 -- @return boolean: Always false.
@@ -107,7 +17,7 @@ end
 -- @return table: The stand-in.
 local function build_bags(options)
    return {
-      can_hold = options.can_hold or accept_all,
+      can_hold = options.can_hold or bag_text.accept_all,
       is_made_for = options.is_made_for or match_none,
       is_assigned_to = options.is_assigned_to or match_none,
       is_backpack_first = function()
@@ -119,51 +29,22 @@ local function build_bags(options)
    }
 end
 
---- Make rounds of moves until there are none left, checking that every move is allowed.
--- @param slots table: List of slots, updated in place.
--- @param target table: Item for each slot.
--- @param can_hold function: Takes a bag index and an item, and returns whether the bag accepts it.
--- @return table: Set of the slots that were part of a move.
-local function make_moves(slots, target, can_hold)
-   local touched = {}
-   for _ = 0, MAX_ROUNDS do
-      local moves = plan.list_moves(slots, target, can_hold)
-      if #moves == 0 then
-         return touched
-      end
-
-      local used = {}
-      for _, move in ipairs(moves) do
-         assert.is_nil(used[move.from])
-         assert.is_nil(used[move.to])
-         used[move.from] = true
-         used[move.to] = true
-         touched[move.from] = true
-         touched[move.to] = true
-         assert.is_true(can_hold(move.to.bag, move.from.item))
-         assert.is_true(not move.to.item or can_hold(move.from.bag, move.to.item))
-         move.from.item, move.to.item = move.to.item, move.from.item
-      end
-   end
-   error("the moves never end")
-end
-
 describe("plan.build_sorted_target", function()
-   --- Check the target, that the moves reach it, and that they never touch an item that was in its locked slot.
+   --- Check the target, that the swaps reach it, and that they never touch an item that was in its locked slot.
    -- @param case table: `bags` and `expected` contents, `locks` by bag and slot, and the options of `build_bags` and
    -- `build_slots`.
    local function check(case)
-      local slots = build_slots(case.bags, case)
-      local saved = build_locks(case.locks)
+      local slots = bag_text.build_slots(case.bags, case)
+      local saved = bag_text.build_locks(case.locks)
       local bags = build_bags(case)
       local target = plan.build_sorted_target(slots, saved, bags)
-      assert.same(case.expected, describe_slots(slots, target))
+      assert.same(case.expected, bag_text.describe_slots(slots, target))
 
-      local settled = find_settled(slots, saved)
-      for slot in pairs(make_moves(slots, target, bags.can_hold)) do
+      local settled = bag_text.find_settled(slots, saved)
+      for slot in pairs(bag_text.make_swaps(list_swaps, slots, target, bags.can_hold)) do
          assert.is_false(settled[slot])
       end
-      assert.same(case.expected, describe_slots(slots))
+      assert.same(case.expected, bag_text.describe_slots(slots))
    end
 
    it("leaves a locked item where it is", function()
@@ -271,9 +152,9 @@ describe("plan.build_sorted_target", function()
       check({
          bags = { "CBA.", "de" },
          groups = { [1] = "herbs" },
-         can_hold = accept_lowercase_in_bag_1,
+         can_hold = bag_text.accept_lowercase_in_bag_1,
          is_made_for = function(bag, item)
-            return bag == 1 and accept_lowercase_in_bag_1(bag, item)
+            return bag == 1 and bag_text.accept_lowercase_in_bag_1(bag, item)
          end,
          locks = { [0] = { [1] = "d" } },
          expected = { "dABC", "e." },
@@ -282,14 +163,14 @@ describe("plan.build_sorted_target", function()
 end)
 
 describe("plan.build_target", function()
-   --- Check the target for bags in any order, and that the moves reach it.
+   --- Check the target for bags in any order, and that the swaps reach it.
    -- @param case table: `bags` and `expected` contents, `locks` by bag and slot, and optionally `can_hold`.
    local function check(case)
-      local slots = build_slots(case.bags)
-      local can_hold = case.can_hold or accept_all
-      local target = plan.build_target(slots, build_locks(case.locks), can_hold)
-      make_moves(slots, target, can_hold)
-      assert.same(case.expected, describe_slots(slots))
+      local slots = bag_text.build_slots(case.bags)
+      local can_hold = case.can_hold or bag_text.accept_all
+      local target = plan.build_target(slots, bag_text.build_locks(case.locks), can_hold)
+      bag_text.make_swaps(list_swaps, slots, target, can_hold)
+      assert.same(case.expected, bag_text.describe_slots(slots))
    end
 
    it("swaps a locked item with the item in its slot", function()
@@ -311,7 +192,7 @@ describe("plan.build_target", function()
    it("finds another slot for an item that can't be swapped", function()
       check({
          bags = { "AB.", "c" },
-         can_hold = accept_lowercase_in_bag_1,
+         can_hold = bag_text.accept_lowercase_in_bag_1,
          locks = { [0] = { [1] = "c" } },
          expected = { "cBA", "." },
       })
@@ -320,7 +201,7 @@ describe("plan.build_target", function()
    it("changes nothing when the item in the way fits nowhere else", function()
       check({
          bags = { "AB", "c" },
-         can_hold = accept_lowercase_in_bag_1,
+         can_hold = bag_text.accept_lowercase_in_bag_1,
          locks = { [0] = { [1] = "c" } },
          expected = { "AB", "c" },
       })
@@ -329,86 +210,12 @@ end)
 
 describe("plan.find_lock", function()
    it("finds the lock a stack belongs to", function()
-      local slots = build_slots({ "aab" })
-      local saved = build_locks({ [0] = { [2] = "a", [3] = "a" } })
+      local slots = bag_text.build_slots({ "aab" })
+      local saved = bag_text.build_locks({ [0] = { [2] = "a", [3] = "a" } })
 
       assert.equal(2, plan.find_lock(slots, saved, 2))
       assert.equal(3, plan.find_lock(slots, saved, 1))
       assert.is_nil(plan.find_lock(slots, saved, 3))
-   end)
-end)
-
-describe("plan.list_moves", function()
-   it("leaves busy items alone", function()
-      local slots = build_slots({ "ab" })
-      local target = plan.build_target(slots, build_locks({ [0] = { [1] = "b" } }), accept_all)
-      slots[2].is_busy = true
-
-      assert.equal(0, #plan.list_moves(slots, target, accept_all))
-   end)
-
-   it("drops the bigger stack on the smaller one", function()
-      local slots = build_slots({ "ab" })
-      slots[1].item = { id = 1, link = "potion", count = 20 }
-      slots[2].item = { id = 1, link = "potion", count = 5 }
-      local target = { slots[2].item, slots[1].item }
-
-      local moves, misplaced = plan.list_moves(slots, target, accept_all)
-
-      assert.equal(2, misplaced)
-      assert.equal(1, #moves)
-      assert.equal(slots[1], moves[1].from)
-      assert.equal(slots[2], moves[1].to)
-   end)
-end)
-
-describe("plan.list_merges", function()
-   local FULL_STACK = 20
-
-   --- Get the size of a full stack.
-   -- @return number: Always the same.
-   local function get_max_count()
-      return FULL_STACK
-   end
-
-   --- Build one bag of stacks of the same item.
-   -- @param counts table: List of stack sizes.
-   -- @return table: List of slots.
-   local function build_stacks(counts)
-      local slots = build_slots({ ("p"):rep(#counts) })
-      for index, count in ipairs(counts) do
-         slots[index].item.count = count
-      end
-      return slots
-   end
-
-   it("combines stacks that have room left", function()
-      local slots = build_stacks({ 5, FULL_STACK, 3, 2, 1 })
-      local moves, open_count = plan.list_merges(slots, {}, get_max_count)
-
-      assert.equal(4, open_count)
-      assert.same({ { from = slots[5], to = slots[1] }, { from = slots[4], to = slots[3] } }, moves)
-   end)
-
-   it("fills up a locked stack and never takes from it", function()
-      local slots = build_stacks({ 5, 3, 2 })
-      local moves = plan.list_merges(slots, build_locks({ [0] = { [3] = "p" } }), get_max_count)
-
-      assert.same({ { from = slots[2], to = slots[3] } }, moves)
-   end)
-
-   it("keeps two locked stacks apart", function()
-      local slots = build_stacks({ 5, 3 })
-      local saved = build_locks({ [0] = { [1] = "p", [2] = "p" } })
-      assert.equal(0, #plan.list_merges(slots, saved, get_max_count))
-   end)
-
-   it("skips different items, busy items, and excluded bags", function()
-      local slots = build_stacks({ 5, 3, 2, 1 })
-      slots[2].item.link = "other"
-      slots[3].is_busy = true
-      slots[4].is_fixed = true
-      assert.equal(0, #plan.list_merges(slots, {}, get_max_count))
    end)
 end)
 
@@ -471,16 +278,18 @@ describe("plan with random bags", function()
       return saved
    end
 
-   it("sorts around the locked slots without touching the items in them", function()
+   it("sorts around the locked slots in two rounds, without touching the items in them", function()
       math.randomseed(SEED)
       for _ = 1, CASES do
          local contents, item_count = build_random_bags()
-         local slots = build_slots(contents)
+         local slots = bag_text.build_slots(contents)
          local saved = build_random_locks(slots, item_count)
 
-         local settled = find_settled(slots, saved)
+         local settled = bag_text.find_settled(slots, saved)
          local target = plan.build_sorted_target(slots, saved, build_bags({}))
-         for slot in pairs(make_moves(slots, target, accept_all)) do
+         local touched, rounds = bag_text.make_swaps(list_swaps, slots, target, bag_text.accept_all)
+         assert.is_true(rounds <= 2)
+         for slot in pairs(touched) do
             assert.is_false(settled[slot])
          end
 
