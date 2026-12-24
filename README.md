@@ -42,11 +42,11 @@ To work on the addon, you also need:
 
 ## Installation Guide
 
-1. Run `make deps` and then `make release`, or download the `ziplock` artifact of a CI run.
-2. Extract `dist/ziplock-<version>.zip` into `World of Warcraft/_forever_/Interface/AddOns`.
+1. Download the zip file of the [latest release](https://github.com/ianmarmour/ziplock/releases/latest).
+2. Extract it into `World of Warcraft/_forever_/Interface/AddOns`.
 3. Restart the game, or type `/reload` if it is running.
 
-Other targets for development:
+To build the zip file yourself, run `make deps` and then `make release`. Targets for development:
 
 | Target          | What it does                                          |
 | --------------- | ----------------------------------------------------- |
@@ -55,6 +55,19 @@ Other targets for development:
 | `make integ`    | Runs the addon against a stand-in for the game client |
 | `make coverage` | Measures how much of the code all the tests run       |
 | `make release`  | Runs lint and unit tests, then builds the zip file    |
+
+## Releases
+
+Every merge to `main` that passes CI is released as a new minor version, on GitHub and on CurseForge. The notes come from
+the pull request: the first sentence of its introduction, and its list of changes. A release also covers earlier merges
+that failed CI.
+
+The upload to CurseForge needs two settings in the repository, under Secrets and variables > Actions:
+
+| Kind     | Name                    | Value                                                                                    |
+| -------- | ----------------------- | ---------------------------------------------------------------------------------------- |
+| Variable | `CURSEFORGE_PROJECT_ID` | ID of the CurseForge project. Without it, CI skips the upload                            |
+| Secret   | `CURSEFORGE_API_TOKEN`  | [API token](https://authors.curseforge.com/#/settings/api-tokens) of the project's owner |
 
 ## Credits
 

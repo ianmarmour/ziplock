@@ -3,7 +3,9 @@ MODULES := lua_modules
 DIST := dist
 REPORTS := reports
 ADDON := ziplock
-VERSION := $(shell sed -n 's/^\#\# Version: //p' src/$(ADDON).toc)
+# Every release raises the minor version of the last tag.
+VERSION := $(shell git describe --tags --abbrev=0 --match 'v*' 2>/dev/null \
+	| awk -F '[v.]' 'END { if (NR) print $$2 "." ($$3 + 1) ".0"; else print "0.1.0" }')
 
 export LUA_PATH := $(MODULES)/share/lua/5.1/?.lua;$(MODULES)/share/lua/5.1/?/init.lua;;
 export LUA_CPATH := $(MODULES)/lib/lua/5.1/?.so;;
@@ -42,6 +44,7 @@ release: lint test
 	rm -rf $(DIST)
 	mkdir -p $(DIST)/$(ADDON)
 	cp -R src/. LICENSE $(DIST)/$(ADDON)
+	sed 's/@project-version@/$(VERSION)/' src/$(ADDON).toc > $(DIST)/$(ADDON)/$(ADDON).toc
 	@if find $(DIST) -name '*_spec.lua' -o -name spec | grep .; then \
 		echo "test files ended up in $(DIST)" >&2; \
 		exit 1; \
