@@ -7,6 +7,7 @@
   <a href="https://github.com/ianmarmour/ziplock/actions/workflows/ci.yml"><img src="https://github.com/ianmarmour/ziplock/raw/badges/coverage.svg" alt="Test coverage"></a>
   <a href="https://www.lua.org/manual/5.1/"><img src="https://img.shields.io/badge/Lua-5.1-2C2D72?logo=lua" alt="Lua 5.1"></a>
   <img src="https://img.shields.io/badge/WoW%20Forever-1.60.1-c79c2e" alt="WoW Forever 1.60.1">
+  <a href="https://www.curseforge.com/wow/addons/ziplock"><img src="https://img.shields.io/curseforge/v/1899281?logo=curseforge&label=CurseForge&color=f16436" alt="Latest version on CurseForge"></a>
 </p>
 
 ## Introduction
@@ -42,7 +43,7 @@ To work on the addon, you also need:
 
 ## Installation Guide
 
-1. Install Ziplock with the CurseForge app, or download the zip file of the
+1. Install [Ziplock from CurseForge](https://www.curseforge.com/wow/addons/ziplock), or download the zip file of the
    [latest release](https://github.com/ianmarmour/ziplock/releases/latest) and extract it into
    `World of Warcraft/_forever_/Interface/AddOns`.
 2. Restart the game, or type `/reload` if it is running.
