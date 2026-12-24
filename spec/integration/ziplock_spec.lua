@@ -65,6 +65,18 @@ describe("ziplock", function()
       assert.equal(0, client.sorts)
    end)
 
+   it("finishes a sort in two bulk moves", function()
+      -- Two answers of the server, and a few frames.
+      local MAX_SECONDS = 0.45
+      client:fill(0, "hbcdwa..")
+      client:load_addon({ [0] = { [1] = 5 } })
+      client.sort_button:click()
+      client:advance(MAX_SECONDS)
+
+      assert.equal("hwabcd..", client:describe(0))
+      assert.is_false(client.frames[1].is_shown)
+   end)
+
    it("lets the game sort when nothing is locked", function()
       client:load_addon()
       client.sort_button:click()
@@ -225,6 +237,19 @@ describe("ziplock", function()
 
       assert.equal("hdcba...", client:describe(0))
       assert.equal("......", client:describe(1))
+   end)
+
+   it("brings an item back even when another one has no room", function()
+      client.sizes[0], client.sizes[1] = 3, 1
+      client.bag_families[1] = 32
+      client:fill(0, "abc")
+      client:fill(1, "s")
+      -- The Silverleaf can't leave the herb bag, because no other item can take its place there.
+      client:load_addon({ [0] = { [1] = 12, [2] = 3 } })
+      client:advance(LONG_ENOUGH)
+
+      assert.equal("bca", client:describe(0))
+      assert.equal("s", client:describe(1))
    end)
 
    it("lets other items use a slot while its item is missing", function()

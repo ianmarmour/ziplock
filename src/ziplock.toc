@@ -8,6 +8,7 @@
 
 locks.lua
 plan.lua
+moves.lua
 bags.lua
 mover.lua
 buttons.lua

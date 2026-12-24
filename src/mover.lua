@@ -1,8 +1,9 @@
 --- Sorts the bags around the locked slots, and brings locked items back to their slots.
--- This takes several rounds of moves, and the game has to confirm each one before the next.
+-- This takes a few rounds of moves, and the game has to confirm each one before the next.
 -- @module mover
 local _, ziplock = ...
 local locks = ziplock.locks
+local moves = ziplock.moves
 local plan = ziplock.plan
 
 local mover = {}
@@ -58,7 +59,8 @@ end
 -- @param mode string: One of the MODE constants.
 function Mover:set_mode(mode)
    self.mode = mode
-   self.sort_target = nil
+   self.target = nil
+   self.round = nil
    self.last_remaining = math.huge
 end
 
@@ -115,18 +117,41 @@ end
 -- @return table, number: List of moves, and a number that goes down with every round that succeeds.
 function Mover:plan_round(slots)
    if self.mode == MODE_STACKS then
-      return plan.list_merges(slots, self.saved, self.bags.get_max_count)
+      return moves.list_merges(slots, self.saved, self.bags.get_max_count)
    end
 
-   local target = self.sort_target or plan.build_target(slots, self.saved, self.bags.can_hold)
-   return plan.list_moves(slots, target, self.bags.can_hold)
+   -- One target lasts until the work is finished. Between rounds, items are in places that mean nothing.
+   self.target = self.target or plan.build_target(slots, self.saved, self.bags.can_hold)
+   return moves.list_swaps(slots, self.target, self.bags.can_hold)
+end
+
+--- Check whether the game has confirmed every move of the last round.
+-- @return boolean: true when the next round can start right away.
+function Mover:is_round_confirmed()
+   if not self.round then
+      return false
+   end
+   for _, move in ipairs(self.round) do
+      if not self.bags.is_confirmed(move) then
+         return false
+      end
+   end
+   return true
 end
 
 --- Make the next round of moves once the bags have settled. Call this on every frame while the mover is active.
 -- @param now number: Current time in seconds.
 function Mover:step(now)
-   if not self:is_active() or now < self.ready_at or self.bags.is_blocked() then
+   if not self:is_active() or self.bags.is_blocked() then
       return
+   end
+   -- Without a confirmation, wait until the bags stop changing. The game may have refused some of the moves.
+   local is_confirmed = self:is_round_confirmed()
+   if now < self.ready_at and not is_confirmed then
+      return
+   end
+   if is_confirmed then
+      self.round = nil
    end
 
    local slots = self.bags.read()
@@ -135,15 +160,16 @@ function Mover:step(now)
       return
    end
 
-   local moves, remaining = self:plan_round(slots)
+   local round, remaining = self:plan_round(slots)
    -- When a round changed nothing, the game refused its moves. Repeating them won't help.
-   if #moves == 0 or remaining >= self.last_remaining then
+   if #round == 0 or remaining >= self.last_remaining then
       self:finish(slots)
       return
    end
 
    self.last_remaining = remaining
-   for _, move in ipairs(moves) do
+   self.round = round
+   for _, move in ipairs(round) do
       self.bags.move(move.from, move.to)
    end
    self:wait(now, MOVE_WAIT)
@@ -154,8 +180,8 @@ end
 function Mover:finish(slots)
    if self.mode == MODE_STACKS then
       self:set_mode(MODE_SORT)
-      -- One target lasts the whole sort. The moves start in the next frame, to keep this one short.
-      self.sort_target = plan.build_sorted_target(slots, self.saved, self.bags)
+      -- The moves start in the next frame, to keep this one short.
+      self.target = plan.build_sorted_target(slots, self.saved, self.bags)
    -- A sort leaves locked items out of place if the locks or the bags changed since it started.
    elseif self.mode == MODE_SORT and self.bags.has_stray_item(self.saved) then
       self:set_mode(MODE_LOCKS)

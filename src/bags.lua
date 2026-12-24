@@ -354,6 +354,27 @@ function bags.is_blocked()
    return is_player_unable or is_targeting or InRepairMode() or GetCursorInfo() ~= nil
 end
 
+--- Check whether a slot changed since it was read, and the game is done with it.
+-- @param slot table: Slot from `bags.read`.
+-- @return boolean: true when the slot has other contents than before.
+local function has_changed(slot)
+   local info = C_Container.GetContainerItemInfo(slot.bag, slot.slot)
+   if not info then
+      return slot.item ~= nil
+   end
+   if info.isLocked then
+      return false
+   end
+   return not slot.item or info.hyperlink ~= slot.item.link or info.stackCount ~= slot.item.count
+end
+
+--- Check whether the game has confirmed a move.
+-- @param move table: Move with the slots it goes `from` and `to`, as they were before the move.
+-- @return boolean: true when both slots have changed.
+function bags.is_confirmed(move)
+   return has_changed(move.from) and has_changed(move.to)
+end
+
 --- Move a stack to another slot, swapping it with any item already there.
 -- @param from table: Slot to move from, with a `bag` and a `slot`.
 -- @param to table: Slot to move to, with a `bag` and a `slot`.

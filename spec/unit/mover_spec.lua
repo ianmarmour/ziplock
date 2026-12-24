@@ -1,17 +1,17 @@
 --- Tests when the mover waits, moves, and stops.
 local loader = require("spec.loader")
 
-local mover = loader.load_modules({ "locks", "plan", "mover" }).mover
+local mover = loader.load_modules({ "locks", "plan", "moves", "mover" }).mover
 
 local HEARTHSTONE = 6948
 local APPLE = 4536
 
 --- Build stand-in bags with one bag of three slots, holding an apple and a hearthstone.
 -- @return table: Bags with the functions the mover uses. `reads` and `made_moves` count what the mover does,
--- `is_refusing` ignores the moves, and `blocked` makes them wait.
+-- `is_refusing` ignores the moves, `blocked` makes them wait, and `is_done` confirms them.
 local function build_bags()
    local items = { APPLE, HEARTHSTONE, false }
-   local bags = { made_moves = 0, reads = 0, busy_slot = nil, blocked = false, is_refusing = false, items = items }
+   local bags = { made_moves = 0, reads = 0, blocked = false, is_done = false, is_refusing = false, items = items }
 
    --- Check whether the hearthstone is out of place.
    -- @param saved table: Locks by bag and slot.
@@ -78,6 +78,12 @@ local function build_bags()
    -- @return boolean: true when `blocked` is set.
    function bags.is_blocked()
       return bags.blocked
+   end
+
+   --- Check whether a move is done.
+   -- @return boolean: true when `is_done` is set.
+   function bags.is_confirmed()
+      return bags.is_done
    end
 
    --- Swap two slots, unless moves are refused.
@@ -150,6 +156,49 @@ describe("mover", function()
       item_mover:step(10.01)
       assert.same({ APPLE, false, HEARTHSTONE }, bags.items)
       assert.equal(1, bags.made_moves)
+   end)
+
+   describe("with a sort that takes two rounds", function()
+      before_each(function()
+         bags.items[1], bags.items[2], bags.items[3] = false, HEARTHSTONE, APPLE
+         item_mover:start_sort(10)
+         item_mover:step(10)
+         item_mover:step(10.01)
+         assert.equal(1, bags.made_moves)
+      end)
+
+      it("starts the second round as soon as the first is confirmed", function()
+         item_mover:step(10.02)
+         assert.equal(1, bags.made_moves)
+
+         bags.is_done = true
+         item_mover:step(10.03)
+         assert.same({ APPLE, false, HEARTHSTONE }, bags.items)
+         assert.equal(2, bags.made_moves)
+      end)
+
+      it("still notices the confirmation after the bags were quiet for a while", function()
+         bags.busy_slot = 1
+         item_mover:handle_change(10.02)
+         item_mover:step(10.13)
+         assert.equal(1, bags.made_moves)
+
+         bags.busy_slot = nil
+         bags.is_done = true
+         item_mover:step(10.14)
+         assert.equal(2, bags.made_moves)
+      end)
+
+      it("doesn't check for busy items on every frame", function()
+         bags.is_done = true
+         bags.busy_slot = 1
+         bags.reads = 0
+         for frame = 0, 100 do
+            item_mover:step(10.02 + frame / 100)
+         end
+         -- Checking 10 times a second is enough.
+         assert.is_true(bags.reads <= 11)
+      end)
    end)
 
    it("waits for the game's sort to settle", function()

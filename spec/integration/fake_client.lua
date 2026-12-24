@@ -7,6 +7,8 @@ local loader = require("spec.loader")
 local fake_client = {}
 
 local LATENCY = 0.15
+-- Time between the change of a slot and the release of the item in it.
+local RELEASE_DELAY = 0.03
 local FRAME_TIME = 1 / 60
 local REAGENT_BAG = 5
 local IS_REAGENT_POSITION = 17
@@ -128,8 +130,12 @@ end
 
 --- Ask the server for something.
 -- @param answer function: Called when the server answers.
-function Client:request(answer)
-   table.insert(self.requests, { at = self.now + LATENCY, answer = answer })
+-- @param delay number or nil: Seconds until then, by default the usual latency.
+function Client:request(answer, delay)
+   table.insert(self.requests, { at = self.now + (delay or LATENCY), answer = answer })
+   table.sort(self.requests, function(left, right)
+      return left.at < right.at
+   end)
 end
 
 --- Report changed bags to the addon and the bag windows.
@@ -204,8 +210,10 @@ function Client:pick_up(bag, slot)
    self:request(function()
       self:swap(from, to)
       self.busy[from.bag][from.slot] = nil
-      self.busy[to.bag][to.slot] = nil
       self:report_changes({ [from.bag] = true, [to.bag] = true })
+      self:request(function()
+         self.busy[to.bag][to.slot] = nil
+      end, RELEASE_DELAY)
    end)
 end
 
