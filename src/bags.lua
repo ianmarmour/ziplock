@@ -283,18 +283,23 @@ local function is_type(item, filter)
    return CLASS_FILTERS[get_class(item)] == filter
 end
 
---- Check whether a bag is meant for items like this one, so a sort puts it there first.
+--- Check whether a bag only accepts certain items, and this is one of them.
+-- @param bag number: Bag index.
+-- @param item table: Item with an `id`.
+-- @return boolean: true for a reagent in the reagent bag, or an herb in an herb bag.
+function bags.is_made_for(bag, item)
+   local is_limited = bag == REAGENT_BAG or get_family(bag) ~= 0
+   return is_limited and bags.can_hold(bag, item)
+end
+
+--- Check whether the player assigned a bag to items like this one.
 -- @param bag number: Bag index.
 -- @param item table: Item with an `id` and a `link`.
--- @return boolean: true when the item goes in the bag before any other.
-function bags.is_preferred(bag, item)
-   if bag == REAGENT_BAG or get_family(bag) ~= 0 then
-      return bags.can_hold(bag, item)
-   end
-
+-- @return boolean: true when the item is of a type that is assigned to the bag.
+function bags.is_assigned_to(bag, item)
    for _, filter in ipairs(list_filters(bag)) do
       if is_type(item, filter) then
-         return true
+         return bags.can_hold(bag, item)
       end
    end
    return false

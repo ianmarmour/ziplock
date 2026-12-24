@@ -12,6 +12,10 @@ local ITEMS = {
    j = { id = 8, name = "Junk", max_count = 20, quality = 0, class_id = 7 },
    w = { id = 9, name = "Wand", max_count = 1, class_id = 2 },
    H = { id = 6948, name = "Real Hearthstone", max_count = 1 },
+   e = { id = 10, name = "Elixir", max_count = 20, class_id = 0 },
+   q = { id = 11, name = "Quest Scroll", max_count = 1, class_id = 12 },
+   s = { id = 12, name = "Silverleaf", max_count = 20, class_id = 7, is_reagent = true, family = 32 },
+   t = { id = 13, name = "Thread", max_count = 20, class_id = 7 },
 }
 
 -- Longer than any chain of moves in these tests takes.
@@ -100,15 +104,79 @@ describe("ziplock", function()
       assert.equal("abcd..", client:describe(1))
    end)
 
-   it("fills a bag with the item type the player assigned to it", function()
-      client:fill(0, "hjwa....")
-      client.bag_filters[1] = Enum.BagSlotFlags.ClassJunk
-      client:load_addon({ [0] = { [1] = 5 } })
-      client.sort_button:click()
-      client:advance(LONG_ENOUGH)
+   describe("with bags that have a purpose", function()
+      --- Sort the bags with the Hearthstone locked to the first slot.
+      local function sort_bags()
+         client:load_addon({ [0] = { [1] = 5 } })
+         client.sort_button:click()
+         client:advance(LONG_ENOUGH)
+      end
 
-      assert.equal("hwa.....", client:describe(0))
-      assert.equal("j.....", client:describe(1))
+      local ASSIGNMENTS = {
+         { flag = "ClassEquipment", bag = "w.....", backpack = "hetqj..." },
+         { flag = "ClassConsumables", bag = "e.....", backpack = "hwtqj..." },
+         { flag = "ClassProfessionGoods", bag = "t.....", backpack = "hweqj..." },
+         { flag = "ClassJunk", bag = "j.....", backpack = "hwetq..." },
+         { flag = "ClassQuestItems", bag = "q.....", backpack = "hwetj..." },
+      }
+      for _, assignment in ipairs(ASSIGNMENTS) do
+         it("fills a bag assigned to " .. assignment.flag, function()
+            client:fill(0, "hjqtew..")
+            client.bag_filters[1] = { [Enum.BagSlotFlags[assignment.flag]] = true }
+            sort_bags()
+            assert.equal(assignment.backpack, client:describe(0))
+            assert.equal(assignment.bag, client:describe(1))
+         end)
+      end
+
+      it("fills a bag assigned to ClassReagents", function()
+         client.sizes[5] = 0
+         client:fill(0, "hjrw....")
+         client.bag_filters[1] = { [Enum.BagSlotFlags.ClassReagents] = true }
+         sort_bags()
+         assert.equal("hwj.....", client:describe(0))
+         assert.equal("r.....", client:describe(1))
+      end)
+
+      it("fills a bag with every item type assigned to it", function()
+         client:fill(0, "hjqtew..")
+         client.bag_filters[1] =
+            { [Enum.BagSlotFlags.ClassEquipment] = true, [Enum.BagSlotFlags.ClassQuestItems] = true }
+         sort_bags()
+         assert.equal("hetj....", client:describe(0))
+         assert.equal("wq....", client:describe(1))
+      end)
+
+      it("uses the reagent bag before a bag assigned to the same items", function()
+         client:fill(0, "htr.....")
+         client.bag_filters[1] =
+            { [Enum.BagSlotFlags.ClassProfessionGoods] = true, [Enum.BagSlotFlags.ClassReagents] = true }
+         sort_bags()
+         assert.equal("h.......", client:describe(0))
+         assert.equal("t.....", client:describe(1))
+         assert.equal("r...", client:describe(5))
+      end)
+
+      it("uses a specialized bag before any other", function()
+         client.sizes[2] = 4
+         client:fill(0, "htsr....")
+         client.bag_filters[1] = { [Enum.BagSlotFlags.ClassProfessionGoods] = true }
+         client.bag_families[2] = 32
+         sort_bags()
+         assert.equal("h.......", client:describe(0))
+         assert.equal("t.....", client:describe(1))
+         assert.equal("s...", client:describe(2))
+         assert.equal("r...", client:describe(5))
+      end)
+
+      it("leaves the backpack alone when the player excluded it", function()
+         client:fill(0, "hcb.a...")
+         client:fill(1, "..wd..")
+         client.ignored_bags[0] = true
+         sort_bags()
+         assert.equal("hcb.a...", client:describe(0))
+         assert.equal("wd....", client:describe(1))
+      end)
    end)
 
    it("combines stacks into the locked one", function()

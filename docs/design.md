@@ -22,6 +22,7 @@ The Clean Up Bags button in WoW Forever moves every item, including those a play
 - **R6**: The game's own bag windows and clicks keep working. Without locks, the game's own sort runs.
 - **R7**: At rest, Ziplock runs no code per frame, and a bag change allocates no memory.
 - **R8**: No frame spends more than 1 ms in Ziplock.
+- **R9**: A sort follows the settings of each bag: its assigned item types, and whether it is excluded from sorting.
 
 ## In Scope
 
@@ -104,8 +105,11 @@ The backend is seven Lua modules that share the addon's private table. Only `bag
 
 `build_sorted_target` sets the locked slots aside, sorts the remaining items, and fills the open slots in this order:
 
-1. Bags meant for certain items, such as the reagent bag and bags with an assigned item type, get those items first.
-2. All other items go in the general bags, and then wherever there is room.
+1. Bags that only accept certain items, such as an herb bag or the reagent bag.
+2. Bags the player assigned an item type to. A bag can have several types.
+3. General bags, and then any other bag that has room.
+
+Bags the player excluded from sorting keep their items. An item only moves into one if a lock took its place and it fits nowhere else.
 
 `build_target` swaps a stray item with the item in its slot and leaves the rest alone.
 
@@ -137,17 +141,18 @@ The gamepad menu and other addons can start the game's sort without the button. 
 
 #### Bags
 
-| Function                  | Contract                                                                               |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| `read()`                  | Takes a snapshot                                                                       |
-| `has_stray_item(saved)`   | Compares item IDs in place, without allocating. This is the only work at rest          |
-| `can_hold(bag, item)`     | Applies the limits of the reagent bag and of specialized bags                          |
-| `is_preferred(bag, item)` | Returns true when the bag is meant for items like this one                             |
-| `get_sort_key(item)`      | Returns text that sorts like the item should                                           |
-| `get_max_count(item)`     | Returns the size of a full stack                                                       |
-| `is_backpack_first()`     | Returns the direction of the sort                                                      |
-| `is_blocked()`            | Returns true in every situation R5 lists                                               |
-| `move(from, to)`          | Swaps two slots with `PickupContainerItem`, then clears the cursor if the game refused |
+| Function                    | Contract                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `read()`                    | Takes a snapshot                                                                       |
+| `has_stray_item(saved)`     | Compares item IDs in place, without allocating. This is the only work at rest          |
+| `can_hold(bag, item)`       | Applies the limits of the reagent bag and of specialized bags                          |
+| `is_made_for(bag, item)`    | Returns true when the bag only accepts certain items, and this is one of them          |
+| `is_assigned_to(bag, item)` | Returns true when the player assigned the item's type to the bag                       |
+| `get_sort_key(item)`        | Returns text that sorts like the item should                                           |
+| `get_max_count(item)`       | Returns the size of a full stack                                                       |
+| `is_backpack_first()`       | Returns the direction of the sort                                                      |
+| `is_blocked()`              | Returns true in every situation R5 lists                                               |
+| `move(from, to)`            | Swaps two slots with `PickupContainerItem`, then clears the cursor if the game refused |
 
 #### Data Model
 
@@ -187,15 +192,16 @@ Development dependencies and GitHub Actions are pinned. The CI token is read-onl
 
 Unit tests cover `locks`, `plan`, and `mover`, including random bags checked against R3. Integration tests load the whole addon into the stand-in client, which simulates latency, sorting, refused moves, combat, and menus. Together they run 96% of the lines in `src`. Taint and the real sort order need a manual check, described in [Open Questions](#open-questions).
 
-| Requirement | Verified by                                                                                               |
-| ----------- | --------------------------------------------------------------------------------------------------------- |
-| R1, R2      | Integration: pick a slot in the menu, move a lock, unlock, reagent bag only offered for reagents          |
-| R3          | Unit: random bags, several locks, full bags, excluded bags. Integration: locked items are never picked up |
-| R4          | Integration: move a locked item away, use a slot whose item is missing                                    |
-| R5          | Integration: combat before and during a move, item on the cursor, and each player state that blocks moves |
-| R6          | Integration: the game sorts without locks, other mouse buttons. Manual: use items after a sort            |
-| R7          | Integration: memory use across bag changes, frame hidden at rest                                          |
-| R8          | Benchmark in the [appendix](#measurements), run by hand. Manual: the client's profiler                    |
+| Requirement | Verified by                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------ |
+| R1, R2      | Integration: pick a slot in the menu, move a lock, unlock, reagent bag only offered for reagents             |
+| R3          | Unit: random bags, several locks, full bags, excluded bags. Integration: locked items are never picked up    |
+| R4          | Integration: move a locked item away, use a slot whose item is missing                                       |
+| R5          | Integration: combat before and during a move, item on the cursor, and each player state that blocks moves    |
+| R6          | Integration: the game sorts without locks, other mouse buttons. Manual: use items after a sort               |
+| R7          | Integration: memory use across bag changes, frame hidden at rest                                             |
+| R8          | Benchmark in the [appendix](#measurements), run by hand. Manual: the client's profiler                       |
+| R9          | Integration: every item type, several types on one bag, specialized bags, the reagent bag, and excluded bags |
 
 ## Metrics and Alarming
 
@@ -215,6 +221,7 @@ Ziplock sends no telemetry. The client measures each addon itself [[11]](#citati
 
 - Does the sort work in the real client? A first test there led to the current sort, which has only run in the stand-in client. Before the first release, check it with separate and combined bags, and use items afterwards.
 - How close is the order to the game's? Compare the bags after a sort without locks and one with a lock, and adjust the list of classes in `bags`.
+- Which items does the game count as each item type? The names of the types are known, but not the exact items. Ziplock uses the item's class, counts gray items as junk only, and counts crafting reagents as reagents as well.
 - Which stack should a lock use when there are several? Ziplock keeps the one already in the slot, and otherwise takes the first it finds. The fullest stack is an alternative.
 
 ## Appendix
