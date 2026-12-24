@@ -97,15 +97,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh auth setup-git
-          # GitHub only accepts SHA-1 repositories, and newer versions of git default to SHA-256.
-          git init --quiet --object-format=sha1 --initial-branch badges badges
-          cp reports/coverage.svg badges
+          # A clone uses the same hash algorithm as the repository, which a new repository might not.
+          git clone --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" badges
           cd badges
+          git switch --quiet --orphan badges
+          cp ../reports/coverage.svg .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add coverage.svg
           git commit --quiet --message "Update coverage badge"
-          git push --force "https://github.com/$GITHUB_REPOSITORY.git" badges
+          git push --force origin badges
 
   # Releases the zip file that passed the checks, with notes taken from the merged pull requests.
   publish:
