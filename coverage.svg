@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="20" role="img" aria-label="coverage: 99%">
+  <title>coverage: 99%</title>
+  <linearGradient id="shade" x2="0" y2="100%">
+    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
+    <stop offset="1" stop-opacity=".1"/>
+  </linearGradient>
+  <clipPath id="corners"><rect width="96" height="20" rx="3" fill="#fff"/></clipPath>
+  <g clip-path="url(#corners)">
+    <rect width="61" height="20" fill="#555"/>
+    <rect x="61" width="35" height="20" fill="#4c1"/>
+    <rect width="96" height="20" fill="url(#shade)"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">
+    <text x="30.5" y="14">coverage</text>
+    <text x="78.5" y="14">99%</text>
+  </g>
+</svg>
