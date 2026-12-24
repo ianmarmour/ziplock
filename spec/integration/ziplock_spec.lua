@@ -24,14 +24,17 @@ local LONG_ENOUGH = 10
 describe("ziplock", function()
    local client
 
-   --- Lock an item to a slot through the menu.
-   -- @param from table: Bag and slot index of the item.
-   -- @param bag_name string: Name of the bag to lock it to.
-   -- @param slot number: Slot index to lock it to.
-   local function lock_through_menu(from, bag_name, slot)
-      local menu = client:middle_click(from[1], from[2])
-      local bag_entry = fake_client.find_entry(menu, bag_name)
-      fake_client.find_entry(bag_entry, tostring(slot)).on_click()
+   --- Click the only option in the menu of a slot.
+   -- @param bag number: Bag index.
+   -- @param slot number: Slot index in the bag.
+   -- @param label string: Label that the option should have.
+   -- @param title string: Title that the menu should have.
+   local function pick_option(bag, slot, label, title)
+      local menu = client:middle_click(bag, slot)
+      assert.equal(title, menu.title)
+      assert.equal(label, next(menu.options))
+      assert.is_nil(next(menu.options, label))
+      menu.options[label]()
    end
 
    before_each(function()
@@ -39,16 +42,17 @@ describe("ziplock", function()
       client:fill(0, "hdcba...")
    end)
 
-   it("moves an item to the slot picked in the menu", function()
+   it("locks an item to the slot it is in, and unlocks it", function()
       client:load_addon()
-      lock_through_menu({ 0, 1 }, "Bag 1", 6)
-      client:advance(LONG_ENOUGH)
+      pick_option(0, 1, "Lock", "Hearthstone")
+      assert.same({ [0] = { [1] = 5 } }, ZiplockLocks)
+      assert.is_true(client.buttons[0][1].padlock.is_shown)
+      assert.is_nil(client.buttons[0][2].padlock)
 
-      assert.equal(".dcba...", client:describe(0))
-      assert.equal(".....h", client:describe(1))
-      assert.same({ [1] = { [6] = 5 } }, ZiplockLocks)
-      assert.is_true(client.buttons[1][6].padlock.is_shown)
-      assert.is_nil(client.buttons[0][1].padlock)
+      pick_option(0, 1, "Unlock", "Hearthstone")
+      assert.same({}, ZiplockLocks)
+      assert.is_false(client.buttons[0][1].padlock.is_shown)
+      assert.equal("hdcba...", client:describe(0))
    end)
 
    it("sorts around a locked item without ever moving it", function()
@@ -312,67 +316,40 @@ describe("ziplock", function()
       assert.equal("hdcba...", client:describe(0))
    end)
 
-   it("moves an existing lock instead of adding a second one", function()
+   it("moves the lock along when the player locks the item somewhere else", function()
       client:load_addon({ [0] = { [1] = 5 } })
-      lock_through_menu({ 0, 1 }, "Bag 1", 2)
+      -- Outside of combat, the item would go back to its slot.
+      client:set_combat(true)
+      C_Container.PickupContainerItem(0, 1)
+      C_Container.PickupContainerItem(1, 2)
+      client:advance(LONG_ENOUGH)
+      pick_option(1, 2, "Lock", "Hearthstone")
+      client:set_combat(false)
       client:advance(LONG_ENOUGH)
 
       assert.same({ [1] = { [2] = 5 } }, ZiplockLocks)
       assert.equal(".h....", client:describe(1))
    end)
 
-   it("locks an item to the slot it is in, and unlocks it", function()
-      client:load_addon()
-      fake_client.find_entry(client:middle_click(0, 1), "Lock to this slot").on_click()
-      assert.same({ [0] = { [1] = 5 } }, ZiplockLocks)
-      assert.is_true(client.buttons[0][1].padlock.is_shown)
-
-      local menu = client:middle_click(0, 1)
-      assert.is_nil(fake_client.find_entry(menu, "Lock to this slot"))
-      fake_client.find_entry(menu, "Unlock from Backpack, slot 1").on_click()
-      assert.same({}, ZiplockLocks)
-      assert.is_false(client.buttons[0][1].padlock.is_shown)
-   end)
-
    it("only opens a menu on items and locked slots", function()
       client:load_addon({ [0] = { [8] = 6 } })
       assert.is_nil(client:middle_click(0, 7))
-
-      fake_client.find_entry(client:middle_click(0, 8), "Unlock Potion from this slot").on_click()
+      pick_option(0, 8, "Unlock", "Potion")
       assert.same({}, ZiplockLocks)
+   end)
+
+   it("unlocks a slot that holds something else while its item is missing", function()
+      client:load_addon({ [0] = { [1] = 6 } })
+      pick_option(0, 1, "Unlock", "Potion")
+      assert.same({}, ZiplockLocks)
+      pick_option(0, 1, "Lock", "Hearthstone")
+      assert.same({ [0] = { [1] = 5 } }, ZiplockLocks)
    end)
 
    it("ignores other mouse buttons", function()
       client:load_addon()
       client.buttons[0][1]:on_mouse_up("RightButton")
       assert.is_nil(client.menu)
-   end)
-
-   it("only offers the reagent bag for reagents", function()
-      client:fill(1, "r.....")
-      client:load_addon()
-      assert.is_nil(fake_client.find_entry(client:middle_click(0, 1), "Reagent Bag"))
-      assert.is_not_nil(fake_client.find_entry(client:middle_click(1, 1), "Reagent Bag"))
-   end)
-
-   it("lays out a bag's slots like the bag window", function()
-      client:load_addon()
-      local bag_entry = fake_client.find_entry(client:middle_click(0, 1), "Bag 1")
-
-      -- Six slots in rows of four leave two gaps before the first slot.
-      assert.equal(4, bag_entry.columns)
-      assert.equal(8, #bag_entry.entries)
-      assert.equal("CreateFrame", bag_entry.entries[2].kind)
-      assert.equal("1", bag_entry.entries[3].text)
-   end)
-
-   it("describes the slot the player points at", function()
-      client:load_addon({ [0] = { [2] = 5 } })
-      local bag_entry = fake_client.find_entry(client:middle_click(0, 1), "Backpack")
-
-      local tooltip = {}
-      fake_client.find_entry(bag_entry, "2").fill_tooltip(tooltip)
-      assert.same({ "Backpack, slot 2", "Dagger", "Locked to Hearthstone" }, tooltip)
    end)
 
    describe("at rest", function()

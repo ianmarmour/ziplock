@@ -12,15 +12,6 @@ local FIRST_BAG = Enum.BagIndex.Backpack
 local REAGENT_BAG = Enum.BagIndex.ReagentBag
 local LAST_BAG = REAGENT_BAG
 
-local BAG_NAMES = {
-   [Enum.BagIndex.Backpack] = BAG_NAME_BACKPACK,
-   [Enum.BagIndex.Bag_1] = BAG_NAME_BAG_1,
-   [Enum.BagIndex.Bag_2] = BAG_NAME_BAG_2,
-   [Enum.BagIndex.Bag_3] = BAG_NAME_BAG_3,
-   [Enum.BagIndex.Bag_4] = BAG_NAME_BAG_4,
-   [Enum.BagIndex.ReagentBag] = BAG_NAME_BAG_REAGENT,
-}
-
 -- Item classes in the order a sort puts them, with the item type a player can assign to a bag that covers each one.
 local CLASSES = {
    { id = Enum.ItemClass.Weapon, filter = Enum.BagSlotFlags.ClassEquipment },
@@ -77,25 +68,11 @@ function bags.is_carried(bag)
    return bag >= FIRST_BAG and bag <= LAST_BAG
 end
 
---- Get the display name of a bag.
--- @param bag number: Bag index.
--- @return string: The bag's name.
-function bags.get_name(bag)
-   return BAG_NAMES[bag]
-end
-
 --- Get the display name of an item.
 -- @param item number or string: Item ID or link.
 -- @return string: The item's name, or the ID or link when the game hasn't loaded the name yet.
 function bags.get_item_name(item)
    return C_Item.GetItemNameByID(item) or tostring(item)
-end
-
---- Get the icon of an item.
--- @param item_id number: Item ID.
--- @return number or nil: File ID of the icon, or nil when the game doesn't know the item.
-function bags.get_item_icon(item_id)
-   return C_Item.GetItemIconByID(item_id)
 end
 
 --- Get the item types a specialized bag is limited to.

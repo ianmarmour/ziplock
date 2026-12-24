@@ -282,12 +282,6 @@ function Client:install_items()
       },
       ItemQuality = { Poor = 0, Common = 1 },
    }
-   _G.BAG_NAME_BACKPACK = "Backpack"
-   _G.BAG_NAME_BAG_1 = "Bag 1"
-   _G.BAG_NAME_BAG_2 = "Bag 2"
-   _G.BAG_NAME_BAG_3 = "Bag 3"
-   _G.BAG_NAME_BAG_4 = "Bag 4"
-   _G.BAG_NAME_BAG_REAGENT = "Reagent Bag"
 
    _G.C_Container = {
       GetContainerNumSlots = function(bag)
@@ -438,20 +432,14 @@ function Client:install_frames()
    _G.ContainerFrameContainer = { ContainerFrames = {} }
 end
 
---- Install the menu and tooltip functions.
+--- Install the menu function.
 function Client:install_menus()
-   _G.MenuConstants = { HorizontalGridDirection = 3 }
    _G.MenuUtil = {
       CreateContextMenu = function(owner, generator)
-         self.menu = fake_widgets.create_entry()
+         self.menu = fake_widgets.create_menu()
          generator(owner, self.menu)
       end,
    }
-   for _, name in ipairs({ "GameTooltip_SetTitle", "GameTooltip_AddNormalLine", "GameTooltip_AddInstructionLine" }) do
-      _G[name] = function(tooltip, text)
-         table.insert(tooltip, text)
-      end
-   end
 end
 
 --- Start or end combat.
@@ -481,19 +469,6 @@ function Client:middle_click(bag, slot)
    self.menu = nil
    self.buttons[bag][slot]:on_mouse_up("MiddleButton")
    return self.menu
-end
-
---- Find a menu entry by its label.
--- @param parent table: Menu, or entry with a submenu.
--- @param text string: Label to find.
--- @return table or nil: The entry, or nil when there is none.
-function fake_client.find_entry(parent, text)
-   for _, entry in ipairs(parent.entries) do
-      if entry.text == text then
-         return entry
-      end
-   end
-   return nil
 end
 
 return fake_client
