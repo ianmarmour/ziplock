@@ -1,4 +1,4 @@
---- Stands in for the buttons, textures, and menu entries of the game client.
+--- Stands in for the buttons, textures, and menus of the game client.
 -- @module spec.integration.fake_widgets
 local fake_widgets = {}
 
@@ -6,7 +6,7 @@ local fake_widgets = {}
 -- @return table: Texture that remembers whether it is shown.
 local function create_texture()
    local texture = { is_shown = true }
-   for _, name in ipairs({ "SetTexture", "SetTexCoord", "SetSize", "SetPoint", "SetDrawLayer" }) do
+   for _, name in ipairs({ "SetTexture", "SetTexCoord", "SetSize", "SetPoint" }) do
       texture[name] = function() end
    end
    function texture:SetShown(is_shown)
@@ -56,31 +56,17 @@ function fake_widgets.create_button(on_click)
    return button
 end
 
---- Create a stand-in for a menu entry, which can hold more entries.
--- @param text string or nil: Label of the entry.
--- @param on_click function or nil: Called when the entry is clicked.
--- @return table: The entry.
-function fake_widgets.create_entry(text, on_click)
-   local entry = { text = text, on_click = on_click, entries = {} }
-   for _, kind in ipairs({ "CreateButton", "CreateTitle", "CreateDivider", "CreateFrame" }) do
-      entry[kind] = function(self, child_text, child_on_click)
-         local child = fake_widgets.create_entry(child_text, child_on_click)
-         child.kind = kind
-         table.insert(self.entries, child)
-         return child
-      end
+--- Create a stand-in for a menu of the game.
+-- @return table: The menu, with its `title`, and the functions to call for a click on each of its `options` by label.
+function fake_widgets.create_menu()
+   local menu = { options = {} }
+   function menu:CreateTitle(text)
+      self.title = text
    end
-   function entry:SetGridMode(_, columns)
-      self.columns = columns
+   function menu:CreateButton(text, on_click)
+      self.options[text] = on_click
    end
-   function entry:SetMaximumWidth() end
-   function entry:AddInitializer(initializer)
-      self.initializer = initializer
-   end
-   function entry:SetTooltip(fill)
-      self.fill_tooltip = fill
-   end
-   return entry
+   return menu
 end
 
 return fake_widgets

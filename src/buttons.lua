@@ -20,15 +20,6 @@ local PADLOCK_SUBLEVEL = 7
 local Buttons = {}
 Buttons.__index = Buttons
 
---- Turn a texture into a padlock in the bottom left corner of its parent.
--- @param texture table: Texture to change.
-function buttons.style_padlock(texture)
-   texture:SetTexture(PADLOCK_TEXTURE)
-   texture:SetTexCoord(0, PADLOCK_TEXTURE_EDGE, 0, PADLOCK_TEXTURE_EDGE)
-   texture:SetSize(PADLOCK_SIZE, PADLOCK_SIZE)
-   texture:SetPoint("BOTTOMLEFT", PADLOCK_OFFSET, PADLOCK_OFFSET)
-end
-
 --- Create the additions to the bag windows. Call `attach` to add them.
 -- @param saved table: Locks by bag and slot.
 -- @param on_middle_click function: Called with the item button that was clicked.
@@ -70,12 +61,15 @@ function Buttons:attach()
    end
 end
 
---- Create the padlock of an item button.
+--- Create the padlock of an item button, in its bottom left corner.
 -- @param button table: Item button.
 -- @return table: Texture of the padlock.
 function Buttons:add_padlock(button)
    local padlock = button:CreateTexture(nil, "OVERLAY", nil, PADLOCK_SUBLEVEL)
-   buttons.style_padlock(padlock)
+   padlock:SetTexture(PADLOCK_TEXTURE)
+   padlock:SetTexCoord(0, PADLOCK_TEXTURE_EDGE, 0, PADLOCK_TEXTURE_EDGE)
+   padlock:SetSize(PADLOCK_SIZE, PADLOCK_SIZE)
+   padlock:SetPoint("BOTTOMLEFT", PADLOCK_OFFSET, PADLOCK_OFFSET)
    self.padlocks[button] = padlock
    return padlock
 end
