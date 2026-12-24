@@ -14,7 +14,7 @@
 Ziplock is a lightweight addon for bag management in WoW Forever. It keeps the game's own bags and adds one feature:
 locking items to exact bag slots.
 
-![Mockup of the middle click menu, with one option to lock or unlock an item](docs/images/menu.png)
+![The middle click menu in the backpack, with one option to lock or unlock an item](docs/images/menu.png)
 
 - Put an item in the slot you want, middle click it, and pick **Lock**. Locked slots show a padlock.
 - Middle click a locked slot and pick **Unlock** to remove the lock. Do this first when you want to move the item to
@@ -61,3 +61,5 @@ Other targets for development:
 Created by Ian Armour. Released under the [MIT License](LICENSE).
 
 World of Warcraft is a trademark of Blizzard Entertainment, Inc. Ziplock is not affiliated with Blizzard Entertainment.
+The pictures of bags are put together from artwork of the game, which belongs to Blizzard Entertainment and isn't covered
+by the MIT License.
